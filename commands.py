@@ -739,7 +739,29 @@ class CommandManager:
                 f"Unknown command: {name}"
             )
 
+        interactive_shells = (
+            "cmd",
+            "cmd.exe",
+            "powershell",
+            "powershell.exe",
+            "pwsh",
+            "pwsh.exe",
+        )
+
         try:
+            if (
+                os.name == "nt"
+                and name.lower() in interactive_shells
+                and not arguments
+            ):
+                result = subprocess.run(
+                    [executable],
+                    cwd=interpreter.current_directory,
+                    shell=False,
+                )
+
+                return result.returncode
+
             result = subprocess.run(
                 [executable, *arguments],
                 cwd=interpreter.current_directory,
