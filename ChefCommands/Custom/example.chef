@@ -1,0 +1,7 @@
+# Description: example .chef
+# Version: 1.0
+# Usage: example
+
+def example()
+    print "example"
+endef

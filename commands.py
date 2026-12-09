@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import sys
 
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from interpreter import ChefError, StopSignal
 
@@ -77,14 +77,46 @@ class CommandManager:
         return argument
 
     def resolve_path(self, argument, interpreter):
-        path = Path(
-            self.clean_argument(str(argument))
+        raw_path = self.clean_argument(str(argument)).strip()
+
+        if not raw_path:
+            return interpreter.current_directory.resolve()
+
+        raw_path = os.path.expandvars(
+            os.path.expanduser(raw_path)
         )
 
-        if not path.is_absolute():
-            path = interpreter.current_directory / path
+        if os.name == "nt":
+            windows_path = PureWindowsPath(raw_path)
 
-        return path.resolve()
+            if windows_path.drive and not windows_path.root:
+                drive = windows_path.drive
+
+                raw_path = drive + "\\"
+
+            elif raw_path.startswith("\\\\"):
+                pass
+
+            elif len(raw_path) == 2 and raw_path[1] == ":":
+                raw_path += "\\"
+
+            raw_path = raw_path.replace("/", "\\")
+
+            path = Path(raw_path)
+
+            if not path.is_absolute():
+                path = interpreter.current_directory / path
+
+        else:
+            path = Path(raw_path)
+
+            if not path.is_absolute():
+                path = interpreter.current_directory / path
+
+        try:
+            return path.resolve()
+        except (OSError, RuntimeError):
+            return path
 
     def emit(self, interpreter, value=""):
         interpreter.emit(value)
@@ -764,7 +796,7 @@ class CommandManager:
 
         previous_environment = interpreter.environment
         previous_filename = interpreter.current_filename
-        previous_directory = path.parent
+        previous_directory = interpreter.current_directory
 
         local = previous_environment.child(
             f"command:{path.stem}"
