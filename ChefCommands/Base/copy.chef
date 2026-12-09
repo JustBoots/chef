@@ -1,0 +1,8 @@
+# Description: Copies a file to another location.
+# Version: 1.0
+# Usage: copy <source> <destination>
+# Aliases: cp
+
+def copy(source, destination)
+    file_copy(source, destination)
+endef

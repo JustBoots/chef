@@ -1,0 +1,11 @@
+# Description: Finds files matching a pattern.
+# Version: 1.0
+# Usage: find <pattern> [directory]
+
+def find(pattern)
+    if argc > 1
+        file_find(pattern, args[1])
+    else
+        file_find(pattern)
+    endif
+endef

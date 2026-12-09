@@ -1,0 +1,9 @@
+
+# Description: Moves or renames a file.
+# Version: 1.0
+# Usage: move <source> <destination>
+# Aliases: mv
+
+def move(source, destination)
+    file_move(source, destination)
+endef

@@ -1,0 +1,12 @@
+
+# Description: Displays the first lines of a file.
+# Version: 1.0
+# Usage: head <file> [line_count]
+
+def head(path)
+    if argc > 1
+        file_head(path, int(args[1]))
+    else
+        file_head(path)
+    endif
+endef

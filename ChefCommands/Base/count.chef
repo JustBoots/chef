@@ -1,0 +1,9 @@
+
+# Description: Counts lines, words and characters in a file.
+# Version: 1.0
+# Usage: count <file>
+# Aliases: wc
+
+def count(path)
+    file_count(path)
+endef

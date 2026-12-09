@@ -1,0 +1,12 @@
+
+# Description: Displays the last lines of a file.
+# Version: 1.0
+# Usage: tail <file> [line_count]
+
+def tail(path)
+    if argc > 1
+        file_tail(path, int(args[1]))
+    else
+        file_tail(path)
+    endif
+endef

@@ -1,9 +1,0 @@
-Description: Displays a greeting
-Author: BootsDev
-Version: 1.0
-Usage: hello [name]
-Aliases: [hi, greet]
-
-def hello
-    echo Hello, $1!
-endef
