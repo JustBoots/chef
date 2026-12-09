@@ -1,0 +1,11 @@
+Description: Repeats text a specified number of times
+Author: BootsDev
+Version: 1.0.3
+Usage: repeat "text" amount
+Aliases: [rep]
+
+def command(text, amount)
+    repeat amount
+        print "{text}"
+    endrepeat
+endef
