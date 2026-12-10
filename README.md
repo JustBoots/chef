@@ -35,6 +35,8 @@ python install.py
 python chef.py
 ```
 
+Strongly recommend running `Install.bat` to gain access to running `.chef` files, and creating shortcuts.
+
 ## Custom Commands
 
 Chef supports custom `.chef` commands.
