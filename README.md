@@ -57,6 +57,14 @@ Contributions, bug reports and suggestions are welcome. Feel free to fork the pr
 
 I'd love to see what people can do with this!
 
+### Q&A's:
+Q: did you use generative AI in this project?
+A: yep, although about 90% of the project was made by me, all examples and documentation are all AI Generated.
+
+Q: was this readme.md AI generated?
+A: yeah, get over it im too lazy
+
+
 ## License
 
 Chef is distributed under the MIT License. See [LICENSE](LICENSE).
