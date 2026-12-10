@@ -6,7 +6,7 @@ from pathlib import Path
 from shell import ChefShell
 
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 
 def create_argument_parser():
