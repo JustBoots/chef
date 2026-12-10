@@ -1,0 +1,60 @@
+# Chef
+
+Chef is a custom programming language and terminal environment written in Python.
+
+## Features
+
+- Variables, expressions and built-in data types
+- Functions, closures and decorators
+- Lists, dictionaries, sets and generators
+- Classes, inheritance and interfaces
+- Generics and type annotations
+- Pattern matching
+- Exception handling
+- Asynchronous programming
+- Concurrency and threading
+- Custom commands and Python plugins
+
+## Installation
+
+### Requirements
+- Python 3
+- Git
+- Windows (for the bundled installer)
+
+### Windows
+
+Run `Install-Chef.bat` and follow the instructions.
+
+### Manual installation
+
+```bash
+git clone https://github.com/JustBoots/chef.git
+cd chef
+python install.py
+python chef.py
+```
+
+## Custom Commands
+
+Chef supports custom `.chef` commands.
+
+- `ChefCommands/Base` contains built-in commands.
+- `ChefCommands/Custom` contains user-created commands.
+- `ChefPlugins` contains Python extensions.
+
+## Running Tests
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+## Contributing
+
+Contributions, bug reports and suggestions are welcome. Feel free to fork the project and modify it.
+
+I'd love to see what people can do with this!
+
+## License
+
+Chef is distributed under the MIT License. See [LICENSE](LICENSE).
