@@ -13,6 +13,9 @@ from ast_nodes import (
     If,
     Repeat,
     While,
+    For,
+    AsyncFor,
+    AsyncWith,
     FunctionDef,
     FunctionCall,
     Return,
@@ -26,6 +29,13 @@ from ast_nodes import (
     AppendRedirection,
     ExpressionStatement,
     Empty,
+    Try,
+    ClassDef,
+    InterfaceDef,
+    Yield,
+    YieldFrom,
+    Match,
+    MatchCase,
 )
 
 
@@ -58,6 +68,7 @@ class Parser:
         ":": "COLON",
         ";": "SEMICOLON",
         ".": "DOT",
+        "@": "AT",
     }
 
     def __init__(self, tokens, filename=None):
@@ -255,6 +266,9 @@ class Parser:
             if keyword == "if":
                 return self.parse_if()
 
+            if keyword == "match":
+                return self.parse_match()
+
             if keyword == "repeat":
                 if self.peek().type == "STRING":
                     return self.parse_repeat(composition=True)
@@ -264,8 +278,49 @@ class Parser:
             if keyword == "while":
                 return self.parse_while()
 
+            if keyword == "for":
+                return self.parse_for()
+
             if keyword == "def":
                 return self.parse_function()
+
+            if keyword == "async":
+                self.advance()
+                if self.match("KEYWORD", "def"):
+                    return self.parse_function(is_async=True)
+                if self.match("KEYWORD", "for"):
+                    return self.parse_async_for()
+                if self.match("KEYWORD", "with"):
+                    return self.parse_async_with()
+                self.error("Expected 'def', 'for', or 'with' after 'async'.")
+
+            if keyword == "await":
+                token = self.advance()
+                expression = self.collect_expression({"NEWLINE", ";"})
+                if not expression.source:
+                    self.error("Expected an awaitable expression.", token)
+                return ExpressionStatement(line=token.line, expression=Expression(line=token.line, source="await " + expression.source))
+
+            if keyword == "class":
+                return self.parse_class()
+
+            if keyword == "interface":
+                return self.parse_interface()
+
+            if keyword == "try":
+                return self.parse_try()
+
+        if self.check_punctuation("@"):
+            decorators = []
+            while self.match_punctuation("@"):
+                decorator = self.collect_expression({"NEWLINE", ";"})
+                if not decorator.source:
+                    self.error("Expected a decorator expression.")
+                decorators.append(decorator)
+                self.require_line_end()
+            if not self.check("KEYWORD", "def"):
+                self.error("Decorators must be followed by a function definition.")
+            return self.parse_function(decorators)
 
         return self.parse_composition()
 
@@ -361,6 +416,9 @@ class Parser:
                 return self.parse_assignment(
                     declaration=(keyword == "let")
                 )
+
+            if keyword == "yield":
+                return self.parse_yield()
 
             if keyword == "return":
                 self.advance()
@@ -461,6 +519,15 @@ class Parser:
 
         return self.parse_general_statement()
 
+    def parse_yield(self):
+        token = self.expect("KEYWORD", "yield")
+        is_from = self.match("KEYWORD", "from") is not None
+        expression = self.collect_expression({"NEWLINE", ";"})
+        if not expression.source:
+            self.error("Expected an expression after yield.", token)
+        node_type = YieldFrom if is_from else Yield
+        return node_type(line=token.line, expression=expression)
+
     def parse_assignment(self, declaration=False):
         token = self.current
 
@@ -468,6 +535,10 @@ class Parser:
             "IDENTIFIER",
             message="Expected a variable name."
         )
+        target_name = name_token.value
+        while self.match_punctuation("."):
+            attribute = self.expect("IDENTIFIER", message="Expected an attribute name.")
+            target_name += "." + attribute.value
 
         mode = "="
 
@@ -498,7 +569,7 @@ class Parser:
 
         return Assignment(
             line=token.line,
-            name=name_token.value,
+            name=target_name,
             expression=expression,
             declaration=declaration,
             mode=mode,
@@ -508,7 +579,10 @@ class Parser:
         if not self.check("IDENTIFIER"):
             return False
 
-        next_token = self.peek()
+        offset = 1
+        while self.peek(offset).type == "DOT" and self.peek(offset + 1).type == "IDENTIFIER":
+            offset += 2
+        next_token = self.peek(offset)
 
         return (
             next_token.type == "OPERATOR"
@@ -677,56 +751,251 @@ class Parser:
             )
         )
 
-    def parse_function(self):
-        token = self.expect("KEYWORD", "def")
 
-        name = self.expect(
-            "IDENTIFIER",
-            message="Expected a function name."
-        )
 
+    def parse_match(self):
+        token = self.expect("KEYWORD", "match")
+        expression = self.collect_expression({"NEWLINE", ":"})
+        if not expression.source:
+            self.error("Expected an expression after match.", token)
+        self.match_punctuation(":")
+        self.require_line_end()
+        cases = []
+        self.skip_newlines()
+        while self.check("KEYWORD", "case"):
+            case_token = self.advance()
+            pattern = self.collect_expression({"NEWLINE", ":"})
+            if not pattern.source:
+                self.error("Expected a pattern after case.", case_token)
+            self.match_punctuation(":")
+            self.require_line_end()
+            body = self.parse_block({"case", "endmatch"})
+            cases.append(MatchCase(line=case_token.line, pattern=pattern, body=Block(line=case_token.line, statements=body)))
+            self.skip_newlines()
+        self.expect("KEYWORD", "endmatch", "Expected 'endmatch'.")
+        if not cases:
+            self.error("A match statement requires at least one case.", token)
+        return Match(line=token.line, expression=expression, cases=cases)
+
+    def parse_for(self):
+        token = self.expect("KEYWORD", "for")
+        name = self.expect("IDENTIFIER", message="Expected an iteration variable.")
+        self.expect("KEYWORD", "in", "Expected 'in' after the iteration variable.")
+        iterable = self.collect_expression({"NEWLINE", ":"})
+        if not iterable.source:
+            self.error("Expected an iterable expression.", token)
+        self.match_punctuation(":")
+        self.require_line_end()
+        body = self.parse_block({"endfor"})
+        self.expect("KEYWORD", "endfor", "Expected 'endfor'.")
+        return For(line=token.line, name=name.value, iterable=iterable, body=Block(line=token.line, statements=body))
+
+
+    def parse_async_for(self):
+        token = self.previous
+        name = self.expect("IDENTIFIER", message="Expected an iteration variable.")
+        self.expect("KEYWORD", "in", "Expected 'in' after the iteration variable.")
+        iterable = self.collect_expression({"NEWLINE", ":"})
+        if not iterable.source:
+            self.error("Expected an asynchronous iterable expression.", token)
+        self.match_punctuation(":")
+        self.require_line_end()
+        body = self.parse_block({"endfor"})
+        self.expect("KEYWORD", "endfor", "Expected 'endfor' after async for.")
+        return AsyncFor(line=token.line, name=name.value, iterable=iterable, body=Block(line=token.line, statements=body))
+
+    def parse_async_with(self):
+        token = self.previous
+        expression = self.collect_expression({"as", "NEWLINE", ":"})
+        if not expression.source:
+            self.error("Expected an asynchronous context manager.", token)
+        name = None
+        if self.match("KEYWORD", "as") or self.match("IDENTIFIER", "as"):
+            name = self.expect("IDENTIFIER", message="Expected a variable after 'as'.").value
+        self.match_punctuation(":")
+        self.require_line_end()
+        body = self.parse_block({"endasyncwith"})
+        self.expect("KEYWORD", "endasyncwith", "Expected 'endasyncwith'.")
+        return AsyncWith(line=token.line, expression=expression, name=name, body=Block(line=token.line, statements=body))
+
+    def parse_function(self, decorators=None, is_async=False):
+        token = self.previous if is_async else self.expect("KEYWORD", "def")
+        name = self.expect("IDENTIFIER", message="Expected a function name.")
         parameters = []
-
+        defaults = {}
+        annotations = {}
+        returns_annotation = None
+        vararg = None
+        kwarg = None
         if self.match_punctuation("("):
             if not self.check_punctuation(")"):
                 while True:
-                    parameter = self.expect(
-                        "IDENTIFIER",
-                        message="Expected a parameter name."
-                    )
-
-                    parameters.append(parameter.value)
-
+                    if self.check("OPERATOR", "**"):
+                        self.advance()
+                        if kwarg is not None:
+                            self.error("Only one **kwargs parameter is allowed.")
+                        kwarg = self.expect("IDENTIFIER", message="Expected a **kwargs parameter name.").value
+                    elif self.check("OPERATOR", "*"):
+                        self.advance()
+                        if vararg is not None:
+                            self.error("Only one *args parameter is allowed.")
+                        vararg = self.expect("IDENTIFIER", message="Expected a *args parameter name.").value
+                    else:
+                        parameter = self.expect("IDENTIFIER", message="Expected a parameter name.")
+                        parameters.append(parameter.value)
+                        if self.match_punctuation(":"):
+                            annotation = self.collect_expression({"=", ",", ")"})
+                            if not annotation.source:
+                                self.error("Expected a parameter type annotation.")
+                            annotations[parameter.value] = annotation
+                        if self.match("OPERATOR", "="):
+                            default = self.collect_expression({",", ")"})
+                            if not default.source:
+                                self.error("Expected a default parameter value.")
+                            defaults[parameter.value] = default.source
                     if not self.match_punctuation(","):
                         break
-
-            self.expect_punctuation(
-                ")",
-                "Expected ')' after function parameters."
-            )
-
+                    if self.check_punctuation(")"):
+                        break
+            self.expect_punctuation(")", "Expected ')' after function parameters.")
+        if self.match("OPERATOR", "->"):
+            returns_annotation = self.collect_expression({":", "NEWLINE"})
+            if not returns_annotation.source:
+                self.error("Expected a return type annotation.")
         self.match_punctuation(":")
         self.require_line_end()
-
-        body = self.parse_block({
-            "endef",
-        })
-
-        self.expect(
-            "KEYWORD",
-            "endef",
-            "Expected 'endef'."
-        )
-
+        body = self.parse_block({"endef"})
+        self.expect("KEYWORD", "endef", "Expected 'endef'.")
         return FunctionDef(
             line=token.line,
             name=name.value,
             parameters=parameters,
-            body=Block(
-                line=token.line,
-                statements=body
-            )
+            body=Block(line=token.line, statements=body),
+            defaults=defaults,
+            vararg=vararg,
+            kwarg=kwarg,
+            decorators=list(decorators or []),
+            annotations=annotations,
+            returns_annotation=returns_annotation,
+            is_async=is_async,
         )
+
+
+    def parse_class(self):
+        token = self.expect("KEYWORD", "class")
+        name = self.expect("IDENTIFIER", message="Expected a class name.")
+        type_parameters = []
+        if self.match_punctuation("["):
+            while not self.check("EOF") and not self.check_punctuation("]"):
+                parameter = self.expect("IDENTIFIER", message="Expected a generic type parameter name.")
+                if parameter.value in type_parameters:
+                    self.error(f"Duplicate generic type parameter '{parameter.value}'.", parameter)
+                type_parameters.append(parameter.value)
+                if not self.match_punctuation(","):
+                    break
+            self.expect_punctuation("]", "Expected ']' after generic type parameters.")
+        parent_sources = []
+
+        if self.match_punctuation("("):
+            parent_tokens = []
+            while not self.check("EOF") and not self.check_punctuation(")"):
+                parent_tokens.append(self.advance().value)
+            self.expect_punctuation(")", "Expected ')' after class declaration.")
+            parent_source = "".join(str(value) for value in parent_tokens).strip()
+            if parent_source:
+                parent_sources.append(parent_source)
+
+        if self.match_punctuation(":"):
+            if not self.check("NEWLINE") and not self.check("EOF") and not self.check_punctuation(";"):
+                colon_tokens = []
+                while not self.check("NEWLINE") and not self.check("EOF") and not self.check_punctuation(";"):
+                    colon_tokens.append(self.advance().value)
+                colon_source = "".join(str(value) for value in colon_tokens).strip()
+                if colon_source:
+                    parent_sources.append(colon_source)
+
+        if len(parent_sources) == 1:
+            parent_source = parent_sources[0]
+        elif parent_sources:
+            parent_source = ",".join(parent_sources)
+
+        if parent_sources:
+            if "," in parent_source:
+                parent_source = f"({parent_source})"
+            parent = Expression(line=token.line, source=parent_source)
+        else:
+            parent = None
+
+        self.require_line_end()
+        methods = []
+        while not self.check("EOF") and not self.check("KEYWORD", "endclass"):
+            self.skip_newlines()
+            if self.check("KEYWORD", "endclass"):
+                break
+            decorators = []
+            while self.match_punctuation("@"):
+                decorator = self.collect_expression({"NEWLINE", ";"})
+                if not decorator.source:
+                    self.error("Expected a decorator expression.")
+                decorators.append(decorator)
+                self.require_line_end()
+            if self.check("KEYWORD", "async"):
+                self.advance()
+                self.expect("KEYWORD", "def", "Expected 'def' after 'async' in a class.")
+                methods.append(self.parse_function(decorators, is_async=True))
+            elif self.check("KEYWORD", "def"):
+                methods.append(self.parse_function(decorators))
+            else:
+                self.error("Class bodies may contain decorated method definitions only.")
+        self.expect("KEYWORD", "endclass", "Expected 'endclass'.")
+        return ClassDef(line=token.line, name=name.value, parent=parent, methods=methods, type_parameters=type_parameters)
+
+    def parse_interface(self):
+        token = self.expect("KEYWORD", "interface")
+        name = self.expect("IDENTIFIER", message="Expected an interface name.")
+        parent = None
+        if self.match_punctuation(":"):
+            parent = self.collect_expression({"NEWLINE", ";"})
+            if not parent.source:
+                self.error("Expected a parent interface.", token)
+        self.require_line_end()
+        methods = []
+        while not self.check("EOF") and not self.check("KEYWORD", "endinterface"):
+            self.skip_newlines()
+            if self.check("KEYWORD", "endinterface"):
+                break
+            if not self.check("KEYWORD", "def"):
+                self.error("Interface bodies may contain method signatures only.")
+            method = self.parse_function()
+            if method.body.statements:
+                self.error("Interface methods cannot contain implementations.")
+            methods.append(method)
+        self.expect("KEYWORD", "endinterface", "Expected 'endinterface'.")
+        return InterfaceDef(line=token.line, name=name.value, parent=parent, methods=methods)
+
+
+    def parse_try(self):
+        token = self.expect("KEYWORD", "try")
+        self.match_punctuation(":")
+        self.require_line_end()
+        body = Block(line=token.line, statements=self.parse_block({"catch", "finally", "endtry"}))
+        error_name = None
+        handler = None
+        finally_body = None
+        if self.match("KEYWORD", "catch"):
+            if self.check("IDENTIFIER"):
+                error_name = self.advance().value
+            self.match_punctuation(":")
+            self.require_line_end()
+            handler = Block(line=token.line, statements=self.parse_block({"finally", "endtry"}))
+        if self.match("KEYWORD", "finally"):
+            self.match_punctuation(":")
+            self.require_line_end()
+            finally_body = Block(line=token.line, statements=self.parse_block({"endtry"}))
+        if handler is None and finally_body is None:
+            self.error("A try block requires catch or finally.", token)
+        self.expect("KEYWORD", "endtry", "Expected 'endtry'.")
+        return Try(line=token.line, body=body, error_name=error_name, handler=handler, finally_body=finally_body)
 
     def parse_general_statement(self):
         token = self.current
@@ -752,9 +1021,14 @@ class Parser:
                 mode="eval"
             ).body
 
+            if isinstance(parsed, ast.Call) and isinstance(parsed.func, ast.Attribute):
+                return ExpressionStatement(line=token.line, expression=Expression(line=token.line, source=source))
+
             if (
                 isinstance(parsed, ast.Call)
                 and isinstance(parsed.func, ast.Name)
+                and not parsed.keywords
+                and not any(isinstance(argument, ast.Starred) for argument in parsed.args)
             ):
                 arguments = [
                     ast.unparse(argument)
@@ -772,6 +1046,9 @@ class Parser:
                         for argument in arguments
                     ]
                 )
+
+            if isinstance(parsed, ast.Call):
+                return ExpressionStatement(line=token.line, expression=Expression(line=token.line, source=source))
 
             if isinstance(parsed, ast.Name):
                 return Command(
@@ -838,7 +1115,7 @@ class Parser:
                     if token.value == ">":
                         if self.is_redirection_ahead():
                             break
-                    elif token.type == "OPERATOR" or self.is_punctuation(token):
+                    elif token.type in ("OPERATOR", "KEYWORD") or self.is_punctuation(token):
                         break
 
 

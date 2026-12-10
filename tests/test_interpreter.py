@@ -305,6 +305,50 @@ class InterpreterTests(unittest.TestCase):
             ["Hello Elliot"]
         )
 
+    def test_runtime_type_builtins(self):
+        self.execute(
+            'print type_of(Decimal("0.1"))\n'
+            'print is_type(42, "int")\n'
+            'print cast("123", "int")'
+        )
+
+        self.assertEqual(
+            self.output,
+            ["Decimal", "true", "123"]
+        )
+
+
+    def test_enum_struct_and_namedtuple_builtins(self):
+        self.execute(
+            'Colour = Enum("Colour", {"RED": 1, "BLUE": 2})\n'
+            'print Colour.RED\n'
+            'Point = Struct("Point", [("x", int), ("y", int)])\n'
+            'point = Point(3, 4)\n'
+            'print point.x\n'
+            'print point.as_dict()["y"]\n'
+            'Pair = NamedTuple("Pair", [("left", int), ("right", int)])\n'
+            'pair = Pair(5, 6)\n'
+            'print pair.left\n'
+            'print type_of(pair)'
+        )
+        self.assertEqual(
+            self.output,
+            ["Colour.RED", "3", "4", "5", "NamedTuple"]
+        )
+
+    def test_extended_runtime_constructors(self):
+        self.execute(
+            'print type_of(Fraction(1, 3))\n'
+            'print type_of(Path("folder"))\n'
+            'print type_of(Regex("chef"))\n'
+            'print type_of(UUID("12345678-1234-5678-1234-567812345678"))'
+        )
+
+        self.assertEqual(
+            self.output,
+            ["Fraction", "Path", "Regex", "UUID"]
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,10 +1,22 @@
 
 import ast
+import asyncio
+import contextvars
+import collections
+import datetime
+import decimal
+import enum
+import fractions
+import functools
+import itertools
 import operator
+import uuid
 import importlib.util
 import re
 import shutil
 import sys
+import typing
+import threading
 
 from pathlib import Path
 from types import ModuleType
@@ -13,6 +25,30 @@ from lexer import Lexer
 from parser import Parser, ParserError
 from environment import Environment, EnvironmentError
 from plugins import PluginManager, PluginError
+from runtime.conversions import convert as runtime_convert
+from runtime.type_registry import TYPE_REGISTRY
+from runtime.values import Option, Result
+from runtime.structs import Struct, StructBase
+from runtime.operators import apply_binary as runtime_apply_binary, compare as runtime_compare, apply_unary as runtime_apply_unary
+from runtime.classes import ChefClass, ChefInstance, ChefSuper, MethodKind, PropertySpec
+from runtime.interfaces import ChefInterface
+from runtime.functions import ChefFunction
+from runtime.generators import ChefGenerator
+from runtime.coroutines import ChefCoroutine
+from runtime.async_generators import ChefAsyncGenerator
+from runtime.concurrency import (
+    CancellationToken, Channel, ConcurrentList, cancel as cancel_task,
+    join as join_task, process_spawn, thread_spawn,
+)
+from runtime.generics import type_namespace, matches_type, describe_type, GenericClassAlias
+
+
+def _stop_iteration():
+    raise StopIteration
+
+
+def _stop_async_iteration():
+    raise StopAsyncIteration
 
 from ast_nodes import (
     Program,
@@ -24,6 +60,9 @@ from ast_nodes import (
     If,
     Repeat,
     While,
+    For,
+    AsyncFor,
+    AsyncWith,
     FunctionDef,
     FunctionCall,
     Return,
@@ -36,6 +75,12 @@ from ast_nodes import (
     Composition,
     AppendRedirection,
     ExpressionStatement,
+    Try,
+    ClassDef,
+    InterfaceDef,
+    Yield,
+    YieldFrom,
+    Match,
 )
 
 
@@ -108,8 +153,48 @@ class ChefInterpreter:
     }
 
     SAFE_BUILTINS = {
+        "async_sleep": asyncio.sleep,
+        "sleep": asyncio.sleep,
+        "create_task": asyncio.create_task,
+        "gather": asyncio.gather,
+        "thread_spawn": thread_spawn,
+        "spawn": thread_spawn,
+        "process_spawn": process_spawn,
+        "join": join_task,
+        "cancel_task": cancel_task,
+        "CancellationToken": CancellationToken,
+        "Channel": Channel,
+        "ConcurrentList": ConcurrentList,
+        "Lock": __import__("threading").Lock,
+        "RLock": __import__("threading").RLock,
+        "Semaphore": __import__("threading").Semaphore,
+        "BoundedSemaphore": __import__("threading").BoundedSemaphore,
+        "Event": __import__("threading").Event,
+        "Barrier": __import__("threading").Barrier,
+        "Condition": __import__("threading").Condition,
         "abs": abs,
         "all": all,
+        "hasattr": hasattr,
+        "getattr": getattr,
+        "setattr": setattr,
+        "enumerate": enumerate,
+        "filter": filter,
+        "iter": iter,
+        "next": next,
+        "StopIteration": StopIteration,
+        "StopAsyncIteration": StopAsyncIteration,
+        "stop_async_iteration": _stop_async_iteration,
+        "stop_iteration": _stop_iteration,
+        "map": map,
+        "reversed": reversed,
+        "sorted": sorted,
+        "zip": zip,
+        "chain": itertools.chain,
+        "product": itertools.product,
+        "combinations": itertools.combinations,
+        "permutations": itertools.permutations,
+        "accumulate": itertools.accumulate,
+        "reduce": functools.reduce,
         "any": any,
         "bool": bool,
         "dict": dict,
@@ -123,8 +208,43 @@ class ChefInterpreter:
         "str": str,
         "sum": sum,
         "tuple": tuple,
+        "slice": slice,
         "type": type,
         "range": range,
+        "complex": complex,
+        "Enum": enum.Enum,
+        "IntEnum": enum.IntEnum,
+        "Flag": enum.Flag,
+        "IntFlag": enum.IntFlag,
+        "auto": enum.auto,
+        "NamedTuple": __import__("typing").NamedTuple,
+        "namedtuple": collections.namedtuple,
+        "Struct": Struct,
+        "Decimal": decimal.Decimal,
+        "Fraction": fractions.Fraction,
+        "bytes": bytes,
+        "bytearray": bytearray,
+        "memoryview": memoryview,
+        "set": set,
+        "frozenset": frozenset,
+        "deque": collections.deque,
+        "Counter": collections.Counter,
+        "defaultdict": collections.defaultdict,
+        "OrderedDict": collections.OrderedDict,
+        "date": datetime.date,
+        "time": datetime.time,
+        "datetime": datetime.datetime,
+        "timedelta": datetime.timedelta,
+        "timezone": datetime.timezone,
+        "UUID": uuid.UUID,
+        "Path": Path,
+        "Regex": re.compile,
+        "Option": Option,
+        "Result": Result,
+        "type_of": lambda value: TYPE_REGISTRY.type_of(value).name,
+        "is_type": lambda value, name: TYPE_REGISTRY.is_instance(value, name),
+        "cast": runtime_convert,
+        **type_namespace(),
     }
 
     def __init__(
@@ -136,9 +256,9 @@ class ChefInterpreter:
         plugin_directory=None,
         base_directory=None,
     ):
-        self.environment = (
-            environment if environment is not None
-            else Environment()
+        self._environment_var = contextvars.ContextVar(
+            f"chef_environment_{id(self)}",
+            default=environment if environment is not None else Environment(),
         )
 
         self.output = output or self.default_output
@@ -175,6 +295,14 @@ class ChefInterpreter:
         self.script_opened = False
         self.script_name = None
         self.script_path = None
+
+    @property
+    def environment(self):
+        return self._environment_var.get()
+
+    @environment.setter
+    def environment(self, value):
+        self._environment_var.set(value)
 
     def default_output(self, value=""):
         print(value)
@@ -563,6 +691,20 @@ class ChefInterpreter:
             if isinstance(node, Assignment):
                 value = self.evaluate(node.expression)
 
+                if "." in node.name:
+                    parts = node.name.split(".")
+                    target = self.environment.get(parts[0])
+                    for attribute in parts[1:-1]:
+                        target = getattr(target, attribute)
+                    if parts[-1].startswith("_") and self.environment.get_or("self") is not target:
+                        raise ChefError("Private attributes cannot be modified outside their instance methods.", self.current_filename, node.line)
+                    if node.mode in ("+=", "-=", "*=", "/="):
+                        current = getattr(target, parts[-1])
+                        operations = {"+=": operator.add, "-=": operator.sub, "*=": operator.mul, "/=": operator.truediv}
+                        value = operations[node.mode](current, value)
+                    setattr(target, parts[-1], value)
+                    return value
+
                 if node.declaration:
                     self.environment.declare(
                         node.name,
@@ -622,12 +764,164 @@ class ChefInterpreter:
             if isinstance(node, While):
                 return self.execute_while(node)
 
-            if isinstance(node, FunctionDef):
-                self.environment.define_function(
-                    node.name,
-                    node,
-                )
+            if isinstance(node, For):
+                return self.execute_for(node)
 
+            if isinstance(node, Match):
+                return self.execute_match(node)
+
+            if isinstance(node, Try):
+                pending_error = None
+                result = None
+                try:
+                    result = self.execute_block(node.body)
+                except (ReturnSignal, StopSignal, GoToSignal):
+                    raise
+                except Exception as error:
+                    if node.handler is None:
+                        pending_error = error
+                    else:
+                        previous_environment = self.environment
+                        scope = previous_environment.child("catch")
+                        if node.error_name:
+                            scope.declare(node.error_name, str(error))
+                        self.environment = scope
+                        try:
+                            result = self.execute_block(node.handler)
+                        finally:
+                            self.environment = previous_environment
+                finally:
+                    if node.finally_body is not None:
+                        self.execute_block(node.finally_body)
+                if pending_error is not None:
+                    raise pending_error
+                return result
+
+            if isinstance(node, InterfaceDef):
+                parents = self.evaluate(node.parent) if node.parent else ()
+                if parents is None:
+                    parents = ()
+                elif isinstance(parents, ChefInterface):
+                    parents = (parents,)
+                elif not isinstance(parents, tuple):
+                    parents = (parents,)
+                if any(not isinstance(parent, ChefInterface) for parent in parents):
+                    raise ChefError("Interface parents must be interfaces.", self.current_filename, node.line)
+                signatures = {}
+                for method in node.methods:
+                    if method.name in signatures:
+                        raise ChefError(f"Duplicate interface method '{method.name}'.", self.current_filename, method.line)
+                    method.closure = self.environment
+                    self.resolve_function_annotations(method)
+                    signatures[method.name] = method
+                try:
+                    interface = ChefInterface(node.name, signatures, parents)
+                except TypeError as error:
+                    raise ChefError(str(error), self.current_filename, node.line) from error
+                self.environment.assign(node.name, interface)
+                return None
+
+            if isinstance(node, ClassDef):
+                evaluated_bases = self.evaluate(node.parent) if node.parent else ()
+                if evaluated_bases is None:
+                    evaluated_bases = ()
+                elif isinstance(evaluated_bases, ChefClass):
+                    evaluated_bases = (evaluated_bases,)
+                elif not isinstance(evaluated_bases, tuple):
+                    evaluated_bases = (evaluated_bases,)
+                if any(not isinstance(base, (ChefClass, ChefInterface)) for base in evaluated_bases):
+                    raise ChefError("Every base must be a Chef class or interface.", self.current_filename, node.line)
+                implemented_interfaces = [base for base in evaluated_bases if isinstance(base, ChefInterface)]
+                class_bases = tuple(base for base in evaluated_bases if isinstance(base, ChefClass))
+                methods = {}
+                previous_environment = self.environment
+                class_environment = self.environment.child(f"class:{node.name}")
+                type_variables = {}
+                for parameter_name in node.type_parameters:
+                    variable = typing.TypeVar(parameter_name)
+                    type_variables[parameter_name] = variable
+                    class_environment.declare(parameter_name, variable)
+                self.environment = class_environment
+                for method in node.methods:
+                    method.closure = class_environment
+                    method._chef_defaults = {
+                        name: self.evaluate(Expression(line=method.line, source=source))
+                        for name, source in method.defaults.items()
+                    }
+                    decorators = [item.source.strip() for item in method.decorators]
+                    if any(item.endswith(".setter") for item in decorators):
+                        property_name = next(item.rsplit(".", 1)[0] for item in decorators if item.endswith(".setter"))
+                        existing = methods.get(property_name)
+                        if not isinstance(existing, PropertySpec):
+                            inherited = next((base.find_member(property_name) for base in class_bases if base.find_member(property_name) is not None), None)
+                            existing = inherited if isinstance(inherited, PropertySpec) else PropertySpec()
+                        existing.setter = method
+                        methods[property_name] = existing
+                    elif "property" in decorators:
+                        methods[method.name] = PropertySpec(getter=method)
+                    elif "staticmethod" in decorators:
+                        methods[method.name] = MethodKind(method, "staticmethod")
+                    elif "classmethod" in decorators:
+                        methods[method.name] = MethodKind(method, "classmethod")
+                    elif "abstractmethod" in decorators:
+                        methods[method.name] = MethodKind(method, "abstract")
+                    else:
+                        methods[method.name] = method
+                self.environment = previous_environment
+                try:
+                    chef_class = ChefClass(node.name, methods, self, parents=class_bases, type_parameters=node.type_parameters, interfaces=implemented_interfaces)
+                    chef_class.type_variables = type_variables
+                    required_signatures = {}
+                    inherited_interfaces = [
+                        interface
+                        for base in class_bases
+                        for owner in base.mro
+                        for interface in owner.interfaces
+                    ]
+                    all_interfaces = list(dict.fromkeys(implemented_interfaces + inherited_interfaces))
+                    for interface in all_interfaces:
+                        required_signatures.update(interface.all_methods())
+                    for method_name, signature in required_signatures.items():
+                        implementation = chef_class.find_method(method_name)
+                        if implementation is None:
+                            raise TypeError(f"Class '{node.name}' does not implement interface method '{method_name}'.")
+                        required_parameters = max(0, len(signature.parameters) - 1)
+                        actual_parameters = max(0, len(implementation.parameters) - 1)
+                        if actual_parameters != required_parameters:
+                            raise TypeError(f"Method '{method_name}' in class '{node.name}' must accept {required_parameters} argument(s).")
+                    class_environment.declare(node.name, chef_class)
+                except TypeError as error:
+                    raise ChefError(str(error), self.current_filename, node.line) from error
+                for member in methods.values():
+                    functions = []
+                    if isinstance(member, MethodKind):
+                        functions.append(member.function)
+                    elif isinstance(member, PropertySpec):
+                        functions.extend(item for item in (member.getter, member.setter) if item is not None)
+                    elif hasattr(member, "parameters"):
+                        functions.append(member)
+                    for function in functions:
+                        function._chef_owner = chef_class
+                        self.resolve_function_annotations(function)
+                self.environment.assign(node.name, chef_class)
+                return None
+
+            if isinstance(node, FunctionDef):
+                node.closure = self.environment
+                self.resolve_function_annotations(node)
+                defaults = {
+                    name: self.evaluate(Expression(line=node.line, source=source))
+                    for name, source in node.defaults.items()
+                }
+                function = ChefFunction(self, node, self.environment, defaults)
+                for decorator_expression in reversed(node.decorators):
+                    decorator = self.evaluate(decorator_expression)
+                    if not callable(decorator):
+                        raise ChefError("Decorator expression must evaluate to a callable.", self.current_filename, node.line)
+                    function = decorator(function)
+                    if not callable(function):
+                        raise ChefError("A decorator must return a callable.", self.current_filename, node.line)
+                self.environment.define_function(node.name, function)
                 return None
 
             if isinstance(node, FunctionCall):
@@ -640,6 +934,9 @@ class ChefInterpreter:
                     node.name,
                     arguments,
                 )
+
+            if isinstance(node, (Yield, YieldFrom)):
+                raise ChefError("yield can only be used inside a generator function.", self.current_filename, node.line)
 
             if isinstance(node, Return):
                 value = (
@@ -696,7 +993,7 @@ class ChefInterpreter:
         except ChefError:
             raise
 
-        except (ReturnSignal, StopSignal, GoToSignal):
+        except (ReturnSignal, StopSignal, GoToSignal, StopIteration, StopAsyncIteration):
             raise
 
         except Exception as error:
@@ -742,6 +1039,130 @@ class ChefInterpreter:
         finally:
             self.loop_depth -= 1
 
+        return result
+
+
+    def execute_match(self, node):
+        value = self.evaluate(node.expression)
+        for case in node.cases:
+            bindings = {}
+            if self.match_pattern(value, case.pattern.source, bindings):
+                previous_environment = self.environment
+                scope = previous_environment.child("match-case")
+                for name, captured in bindings.items():
+                    scope.declare(name, captured)
+                self.environment = scope
+                try:
+                    return self.execute_block(case.body)
+                finally:
+                    self.environment = previous_environment
+        return None
+
+    def match_pattern(self, value, source, bindings):
+        source = source.strip()
+        if source == "_":
+            return True
+        alternatives = self.split_pattern_alternatives(source)
+        if len(alternatives) > 1:
+            for alternative in alternatives:
+                candidate = {}
+                if self.match_pattern(value, alternative, candidate):
+                    bindings.update(candidate)
+                    return True
+            return False
+        try:
+            pattern = ast.parse(self.normalise_expression(source), mode="eval").body
+        except SyntaxError as error:
+            raise ChefError(f"Invalid match pattern: {error.msg}.", self.current_filename) from error
+        return self.match_pattern_ast(value, pattern, bindings)
+
+    def split_pattern_alternatives(self, source):
+        parts = []
+        depth = 0
+        quote = None
+        escaped = False
+        start = 0
+        for index, character in enumerate(source):
+            if quote:
+                if escaped:
+                    escaped = False
+                elif character == "\\":
+                    escaped = True
+                elif character == quote:
+                    quote = None
+                continue
+            if character in ("'", '"'):
+                quote = character
+            elif character in "([{":
+                depth += 1
+            elif character in ")]}":
+                depth -= 1
+            elif character == "|" and depth == 0:
+                parts.append(source[start:index].strip())
+                start = index + 1
+        if parts:
+            parts.append(source[start:].strip())
+        return parts
+
+    def match_pattern_ast(self, value, pattern, bindings):
+        if isinstance(pattern, ast.Name):
+            if pattern.id == "_":
+                return True
+            existing = bindings.get(pattern.id, value)
+            if pattern.id in bindings and existing != value:
+                return False
+            bindings[pattern.id] = value
+            return True
+        if isinstance(pattern, ast.Constant):
+            return value == pattern.value and type(value) is type(pattern.value)
+        if isinstance(pattern, (ast.List, ast.Tuple)):
+            if not isinstance(value, (list, tuple)) or len(value) != len(pattern.elts):
+                return False
+            pending = {}
+            for item, subpattern in zip(value, pattern.elts):
+                if not self.match_pattern_ast(item, subpattern, pending):
+                    return False
+            bindings.update(pending)
+            return True
+        if isinstance(pattern, ast.Dict):
+            if not isinstance(value, dict):
+                return False
+            pending = {}
+            for key_node, value_pattern in zip(pattern.keys, pattern.values):
+                key = self.evaluate_ast(key_node)
+                if key not in value or not self.match_pattern_ast(value[key], value_pattern, pending):
+                    return False
+            bindings.update(pending)
+            return True
+        if isinstance(pattern, ast.Call) and isinstance(pattern.func, ast.Name):
+            target = self.evaluate(Expression(source=pattern.func.id))
+            if not self.runtime_isinstance(value, target):
+                return False
+            if not pattern.args:
+                return True
+            if len(pattern.args) == 1 and isinstance(value, (list, tuple)) and len(value) == 1:
+                return self.match_pattern_ast(value[0], pattern.args[0], bindings)
+            return False
+        literal = self.evaluate(Expression(source=ast.unparse(pattern)))
+        return value == literal
+
+    def execute_for(self, node):
+        iterable = self.evaluate(node.iterable)
+        try:
+            iterator = iter(iterable)
+        except TypeError as error:
+            raise ChefError("for loop requires an iterable value.", self.current_filename, node.line) from error
+        result = None
+        self.loop_depth += 1
+        try:
+            for index, value in enumerate(iterator):
+                self.check_cancel()
+                if index >= self.MAX_LOOP_ITERATIONS:
+                    raise ChefError("For loop iteration limit exceeded.", self.current_filename, node.line)
+                self.environment.assign(node.name, value)
+                result = self.execute_block(node.body)
+        finally:
+            self.loop_depth -= 1
         return result
 
     def execute_while(self, node):
@@ -871,54 +1292,576 @@ class ChefInterpreter:
 
         return None
 
-    def call_function(self, name, arguments):
-        filesystem_function = self.get_filesystem_function(name)
-
-        if filesystem_function is not None:
-            return filesystem_function(*arguments)
-
-        function = self.environment.get_function(name)
-
-        if self.function_depth >= self.MAX_RECURSION_DEPTH:
-            raise ChefError(
-                "Maximum function recursion depth exceeded.",
-                self.current_filename,
-            )
-
-        if len(arguments) != len(function.parameters):
-            raise ChefError(
-                f"Function '{name}' expects "
-                f"{len(function.parameters)} arguments, "
-                f"but received {len(arguments)}.",
-                self.current_filename,
-                function.line,
-            )
-
-        local = self.environment.child(
-            f"function:{name}"
-        )
-
-        for parameter, value in zip(
-            function.parameters,
-            arguments,
-        ):
-            local.declare(parameter, value)
-
+    def resolve_function_annotations(self, function):
         previous_environment = self.environment
+        self.environment = getattr(function, "closure", None) or previous_environment
+        try:
+            resolved = {}
+            for name, expression in getattr(function, "annotations", {}).items():
+                resolved[name] = self.evaluate(expression)
+            return_annotation = getattr(function, "returns_annotation", None)
+            function._chef_annotations = resolved
+            function._chef_returns_annotation = (
+                self.evaluate(return_annotation) if return_annotation is not None else None
+            )
+        finally:
+            self.environment = previous_environment
 
+    def validate_annotation(self, value, expected, function_name, parameter_name, type_bindings=None):
+        if not matches_type(value, expected, type_bindings):
+            raise ChefError(
+                f"Type mismatch for '{parameter_name}' in '{function_name}': expected {describe_type(expected)}, got {self.runtime_type_of(value)}.",
+                self.current_filename,
+            )
+
+    def call_function(self, name, arguments, keyword_arguments=None):
+        filesystem_function = self.get_filesystem_function(name)
+        if filesystem_function is not None:
+            return filesystem_function(*arguments, **(keyword_arguments or {}))
+        if self.environment.has_function(name):
+            function = self.environment.get_function(name)
+        elif name in self.SAFE_BUILTINS:
+            function = self.SAFE_BUILTINS[name]
+        else:
+            raise ChefError(f"Function '{name}' is not defined.", self.current_filename)
+        if isinstance(function, ChefFunction):
+            return function(*arguments, **(keyword_arguments or {}))
+        if callable(function):
+            return function(*arguments, **(keyword_arguments or {}))
+        return self.invoke_function(function, arguments, keyword_arguments or {}, self.environment)
+
+    def invoke_function(self, function, arguments, keyword_arguments=None, closure=None, defaults=None, type_bindings=None):
+        keyword_arguments = dict(keyword_arguments or {})
+        defaults = dict(defaults or {})
+        if self.function_depth >= self.MAX_RECURSION_DEPTH:
+            raise ChefError("Maximum function recursion depth exceeded.", self.current_filename, getattr(function, "line", None))
+        parameters = list(function.parameters)
+        if len(arguments) > len(parameters) and function.vararg is None:
+            raise ChefError(f"Function '{function.name}' received too many positional arguments.", self.current_filename, function.line)
+        values = {}
+        for name, value in zip(parameters, arguments):
+            values[name] = value
+        extra_positional = tuple(arguments[len(parameters):])
+        for name, value in keyword_arguments.items():
+            if name in values:
+                raise ChefError(f"Function '{function.name}' received multiple values for '{name}'.", self.current_filename, function.line)
+            if name in parameters:
+                values[name] = value
+            elif function.kwarg is None:
+                raise ChefError(f"Function '{function.name}' got an unexpected keyword argument '{name}'.", self.current_filename, function.line)
+        for name in parameters:
+            if name not in values:
+                if name in defaults:
+                    values[name] = defaults[name]
+                else:
+                    raise ChefError(f"Function '{function.name}' is missing required argument '{name}'.", self.current_filename, function.line)
+        inferred_type_bindings = dict(type_bindings or {})
+        annotations = getattr(function, "_chef_annotations", {})
+        for parameter_name, expected in annotations.items():
+            if parameter_name in values:
+                self.validate_annotation(values[parameter_name], expected, function.name, parameter_name, inferred_type_bindings)
+        if function.vararg:
+            values[function.vararg] = extra_positional
+        if function.kwarg:
+            values[function.kwarg] = {key: value for key, value in keyword_arguments.items() if key not in parameters}
+        if getattr(function, "is_async", False):
+            if self.contains_yield(function.body):
+                return ChefAsyncGenerator(self.create_async_generator(function, values, closure), function.name)
+            return ChefCoroutine(self.create_async_function(function, values, closure, inferred_type_bindings), function.name)
+
+        if self.contains_yield(function.body):
+            return ChefGenerator(self.create_generator(function, values, closure))
+
+        local = (closure or self.environment).child(f"function:{function.name}")
+        if isinstance(getattr(function, "_chef_owner", None), ChefClass):
+            local.declare("__class__", function._chef_owner)
+        for name, value in values.items():
+            local.declare(name, value)
+        previous_environment = self.environment
         self.environment = local
         self.function_depth += 1
-
         try:
             try:
-                return self.execute_block(function.body)
-
+                result = self.execute_block(function.body)
             except ReturnSignal as signal:
-                return signal.value
-
+                result = signal.value
+            expected_return = getattr(function, "_chef_returns_annotation", None)
+            if expected_return is not None:
+                self.validate_annotation(result, expected_return, function.name, "return value", inferred_type_bindings)
+            return result
         finally:
             self.function_depth -= 1
             self.environment = previous_environment
+
+    def create_async_function(self, function, values, closure, type_bindings=None):
+        async def run():
+            local = (closure or self.environment).child(f"async:{function.name}")
+            if isinstance(getattr(function, "_chef_owner", None), ChefClass):
+                local.declare("__class__", function._chef_owner)
+            for name, value in values.items():
+                local.declare(name, value)
+            token = self._environment_var.set(local)
+            self.function_depth += 1
+            try:
+                try:
+                    result = await self.execute_async_block(function.body)
+                except ReturnSignal as signal:
+                    result = signal.value
+                expected_return = getattr(function, "_chef_returns_annotation", None)
+                if expected_return is not None:
+                    self.validate_annotation(result, expected_return, function.name, "return value", dict(type_bindings or {}))
+                return result
+            finally:
+                self.function_depth -= 1
+                self._environment_var.reset(token)
+        return run()
+
+    def create_async_generator(self, function, values, closure):
+        async def run():
+            previous_environment = self.environment
+            local = (closure or previous_environment).child(f"async-generator:{function.name}")
+            if isinstance(getattr(function, "_chef_owner", None), ChefClass):
+                local.declare("__class__", function._chef_owner)
+            for name, value in values.items():
+                local.declare(name, value)
+            self.environment = local
+            self.function_depth += 1
+            try:
+                try:
+                    async for value in self.execute_async_generator_block(function.body, local):
+                        self.environment = previous_environment
+                        try:
+                            yield value
+                        finally:
+                            self.environment = local
+                except ReturnSignal:
+                    return
+            finally:
+                self.function_depth -= 1
+                self.environment = previous_environment
+        return run()
+
+    async def execute_async_generator_block(self, block, local):
+        for statement in block.statements:
+            self.check_cancel()
+            if isinstance(statement, Yield):
+                value = self.evaluate(statement.expression)
+                yield value
+            elif isinstance(statement, YieldFrom):
+                iterable = self.evaluate(statement.expression)
+                if hasattr(iterable, "__aiter__"):
+                    async for value in iterable:
+                        yield value
+                else:
+                    try:
+                        iterator = iter(iterable)
+                    except TypeError as error:
+                        raise ChefError("yield from requires an iterable or async iterable.", self.current_filename, statement.line) from error
+                    for value in iterator:
+                        yield value
+            elif isinstance(statement, AsyncFor):
+                iterable = self.evaluate(statement.iterable)
+                if not hasattr(iterable, "__aiter__"):
+                    raise ChefError("async for requires an asynchronous iterable.", self.current_filename, statement.line)
+                index = 0
+                async for value in iterable:
+                    if index >= self.MAX_LOOP_ITERATIONS:
+                        raise ChefError("Async for loop iteration limit exceeded.", self.current_filename, statement.line)
+                    local.assign(statement.name, value)
+                    async for item in self.execute_async_generator_block(statement.body, local):
+                        yield item
+                    index += 1
+            elif isinstance(statement, If):
+                branch = statement.body if self.evaluate(statement.condition) else statement.else_body
+                if branch is not None:
+                    async for value in self.execute_async_generator_block(branch, local):
+                        yield value
+            elif isinstance(statement, (ExpressionStatement, Print, Assignment, Return)):
+                source_expr = getattr(statement, "expression", None)
+                source = source_expr.source.strip() if source_expr else ""
+                if source.startswith("await "):
+                    value = await self.evaluate(Expression(line=statement.line, source=source[6:].strip()))
+                    if isinstance(statement, Return):
+                        raise ReturnSignal(value)
+                    if isinstance(statement, Print):
+                        self.emit(value)
+                    elif isinstance(statement, Assignment):
+                        local.assign(statement.name, value)
+                else:
+                    self.execute_node(statement)
+            else:
+                self.execute_node(statement)
+
+    async def execute_async_for(self, node):
+        iterable = self.evaluate(node.iterable)
+        if not hasattr(iterable, "__aiter__"):
+            raise ChefError("async for requires an asynchronous iterable.", self.current_filename, node.line)
+        result = None
+        self.loop_depth += 1
+        try:
+            index = 0
+            async for value in iterable:
+                self.check_cancel()
+                if index >= self.MAX_LOOP_ITERATIONS:
+                    raise ChefError("Async for loop iteration limit exceeded.", self.current_filename, node.line)
+                self.environment.assign(node.name, value)
+                result = await self.execute_async_block(node.body)
+                index += 1
+        finally:
+            self.loop_depth -= 1
+        return result
+
+    async def execute_async_with(self, node):
+        manager = self.evaluate(node.expression)
+        if not hasattr(manager, "__aenter__") or not hasattr(manager, "__aexit__"):
+            raise ChefError("async with requires an asynchronous context manager.", self.current_filename, node.line)
+        entered = await manager.__aenter__()
+        if node.name:
+            self.environment.assign(node.name, entered)
+        error_info = (None, None, None)
+        try:
+            result = await self.execute_async_block(node.body)
+        except (ReturnSignal, StopSignal, GoToSignal):
+            await manager.__aexit__(*error_info)
+            raise
+        except BaseException as error:
+            error_info = (type(error), error, error.__traceback__)
+            suppressed = await manager.__aexit__(*error_info)
+            if suppressed:
+                return None
+            raise
+        await manager.__aexit__(*error_info)
+        return result
+
+    async def execute_async_block(self, block):
+        result = None
+        for statement in block.statements:
+            self.check_cancel()
+            if isinstance(statement, AsyncFor):
+                result = await self.execute_async_for(statement)
+                continue
+            if isinstance(statement, AsyncWith):
+                result = await self.execute_async_with(statement)
+                continue
+            if isinstance(statement, If):
+                branch = statement.body if self.evaluate(statement.condition) else statement.else_body
+                if branch is not None:
+                    result = await self.execute_async_block(branch)
+                continue
+            if isinstance(statement, Repeat):
+                count = self.evaluate(statement.count)
+                if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+                    raise ChefError("repeat count must be a non-negative integer.", self.current_filename, statement.line)
+                for _ in range(min(count, self.MAX_LOOP_ITERATIONS)):
+                    result = await self.execute_async_block(statement.body)
+                if count > self.MAX_LOOP_ITERATIONS:
+                    raise ChefError("Repeat loop iteration limit exceeded.", self.current_filename, statement.line)
+                continue
+            if isinstance(statement, While):
+                iterations = 0
+                while self.evaluate(statement.condition):
+                    self.check_cancel()
+                    iterations += 1
+                    if iterations > self.MAX_LOOP_ITERATIONS:
+                        raise ChefError("Maximum while loop iteration limit exceeded.", self.current_filename, statement.line)
+                    result = await self.execute_async_block(statement.body)
+                continue
+            if isinstance(statement, For):
+                iterable = self.evaluate(statement.iterable)
+                try:
+                    iterator = iter(iterable)
+                except TypeError as error:
+                    raise ChefError("for loop requires an iterable value.", self.current_filename, statement.line) from error
+                for index, value in enumerate(iterator):
+                    if index >= self.MAX_LOOP_ITERATIONS:
+                        raise ChefError("For loop iteration limit exceeded.", self.current_filename, statement.line)
+                    self.environment.assign(statement.name, value)
+                    result = await self.execute_async_block(statement.body)
+                continue
+            if isinstance(statement, (ExpressionStatement, Return, Print, Assignment)):
+                expression = getattr(statement, "expression", None)
+                if expression is not None:
+                    source = expression.source.strip()
+                    if source.startswith("await "):
+                        awaited = self.evaluate(Expression(line=statement.line, source=source[6:].strip()))
+                        if not hasattr(awaited, "__await__"):
+                            raise ChefError("await requires a coroutine or awaitable value.", self.current_filename, statement.line)
+                        value = await awaited
+                        if isinstance(statement, Return):
+                            raise ReturnSignal(value)
+                        if isinstance(statement, Print):
+                            self.emit(value)
+                            result = value
+                            continue
+                        if isinstance(statement, Assignment):
+                            if "." in statement.name:
+                                raise ChefError("Await assignment to object attributes is not supported yet.", self.current_filename, statement.line)
+                            if statement.declaration:
+                                self.environment.declare(statement.name, value)
+                            elif statement.mode == "set":
+                                self.environment.set(statement.name, value)
+                            else:
+                                self.environment.assign(statement.name, value)
+                            result = value
+                            continue
+                        result = value
+                        continue
+            result = self.execute_node(statement)
+        return result
+
+    def contains_yield(self, node):
+        if isinstance(node, (Yield, YieldFrom)):
+            return True
+        if isinstance(node, FunctionDef):
+            return False
+        if isinstance(node, (list, tuple)):
+            return any(self.contains_yield(item) for item in node)
+        if hasattr(node, "__dataclass_fields__"):
+            return any(
+                self.contains_yield(getattr(node, name))
+                for name in node.__dataclass_fields__
+                if name != "line"
+            )
+        return False
+
+    def create_generator(self, function, values, closure):
+        local = (closure or self.environment).child(f"function:{function.name}")
+        for name, value in values.items():
+            local.declare(name, value)
+
+        def run():
+            previous_environment = self.environment
+            self.environment = local
+            self.function_depth += 1
+            try:
+                try:
+                    yield from self.execute_generator_block(function.body, local, previous_environment)
+                except ReturnSignal:
+                    return
+            finally:
+                self.function_depth -= 1
+                self.environment = previous_environment
+
+        return run()
+
+    def execute_generator_block(self, block, local, previous_environment):
+        result = None
+        for statement in block.statements:
+            self.check_cancel()
+            if isinstance(statement, Yield):
+                value = self.evaluate(statement.expression)
+                self.environment = previous_environment
+                self.function_depth -= 1
+                try:
+                    yield value
+                finally:
+                    self.environment = local
+                    self.function_depth += 1
+            elif isinstance(statement, YieldFrom):
+                iterable = self.evaluate(statement.expression)
+                try:
+                    iterator = iter(iterable)
+                except TypeError as error:
+                    raise ChefError("yield from requires an iterable.", self.current_filename, statement.line) from error
+                for value in iterator:
+                    self.environment = previous_environment
+                    self.function_depth -= 1
+                    try:
+                        yield value
+                    finally:
+                        self.environment = local
+                        self.function_depth += 1
+            elif isinstance(statement, If):
+                branch = statement.body if self.evaluate(statement.condition) else statement.else_body
+                if branch is not None:
+                    yield from self.execute_generator_block(branch, local, previous_environment)
+            elif isinstance(statement, Repeat):
+                count = self.evaluate(statement.count)
+                if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+                    raise ChefError("repeat count must be a non-negative integer.", self.current_filename, statement.line)
+                for _ in range(count):
+                    yield from self.execute_generator_block(statement.body, local, previous_environment)
+            elif isinstance(statement, While):
+                iterations = 0
+                while self.evaluate(statement.condition):
+                    iterations += 1
+                    if iterations > self.MAX_LOOP_ITERATIONS:
+                        raise ChefError("Maximum while loop iteration limit exceeded.", self.current_filename, statement.line)
+                    yield from self.execute_generator_block(statement.body, local, previous_environment)
+            elif isinstance(statement, For):
+                iterable = self.evaluate(statement.iterable)
+                try:
+                    iterator = iter(iterable)
+                except TypeError as error:
+                    raise ChefError("for loop requires an iterable value.", self.current_filename, statement.line) from error
+                for index, value in enumerate(iterator):
+                    if index >= self.MAX_LOOP_ITERATIONS:
+                        raise ChefError("For loop iteration limit exceeded.", self.current_filename, statement.line)
+                    local.assign(statement.name, value)
+                    yield from self.execute_generator_block(statement.body, local, previous_environment)
+            elif isinstance(statement, Match):
+                match_value = self.evaluate(statement.expression)
+                for case in statement.cases:
+                    bindings = {}
+                    if self.match_pattern(match_value, case.pattern.source, bindings):
+                        previous = self.environment
+                        scope = previous.child("match-case")
+                        for name, captured in bindings.items():
+                            scope.declare(name, captured)
+                        self.environment = scope
+                        try:
+                            yield from self.execute_generator_block(case.body, local, previous_environment)
+                        finally:
+                            self.environment = previous
+                        break
+            elif isinstance(statement, Try):
+                try:
+                    yield from self.execute_generator_block(statement.body, local, previous_environment)
+                except (ReturnSignal, StopSignal, GoToSignal):
+                    raise
+                except Exception as error:
+                    if statement.handler is None:
+                        raise
+                    previous = self.environment
+                    scope = previous.child("catch")
+                    if statement.error_name:
+                        scope.declare(statement.error_name, str(error))
+                    self.environment = scope
+                    try:
+                        yield from self.execute_generator_block(statement.handler, local, previous_environment)
+                    finally:
+                        self.environment = previous
+                finally:
+                    if statement.finally_body is not None:
+                        yield from self.execute_generator_block(statement.finally_body, local, previous_environment)
+            else:
+                result = self.execute_node(statement)
+                if isinstance(statement, Return):
+                    return
+
+    def runtime_type_of(self, value):
+        if isinstance(value, ChefInstance):
+            return value._chef_class.name
+        if isinstance(value, ChefClass):
+            return "type"
+        return TYPE_REGISTRY.type_of(value).name
+
+    def runtime_is_type(self, value, name):
+        if not isinstance(name, str):
+            return matches_type(value, name)
+        if isinstance(value, ChefInstance):
+            if isinstance(name, str):
+                return any(current.name == name for current in value._chef_class.mro) or any(item.name == name for item in self.runtime_interfaces_of(value))
+            if isinstance(name, ChefClass):
+                return name in value._chef_class.mro
+            if isinstance(name, ChefInterface):
+                return self.runtime_implements(value, name)
+        return TYPE_REGISTRY.is_instance(value, name)
+
+    def runtime_isinstance(self, value, target):
+        if isinstance(target, ChefInterface):
+            return self.runtime_implements(value, target)
+        if isinstance(target, (ChefClass, GenericClassAlias)):
+            return self.runtime_is_type(value, target)
+        if typing.get_origin(target) is not None or target is typing.Any or isinstance(target, typing.TypeVar):
+            return matches_type(value, target)
+        return isinstance(value, target)
+
+    def runtime_issubclass(self, child, parent):
+        if isinstance(child, ChefClass) and isinstance(parent, ChefInterface):
+            return self.runtime_implements(child, parent)
+        if isinstance(child, ChefClass) and isinstance(parent, ChefClass):
+            return parent in child.mro[1:]
+        if isinstance(child, ChefInterface) and isinstance(parent, ChefInterface):
+            return parent in child.mro[1:]
+        return issubclass(child, parent)
+
+    def runtime_implements(self, value, interface):
+        chef_class = value if isinstance(value, ChefClass) else getattr(value, "_chef_class", None)
+        if not isinstance(chef_class, ChefClass) or not isinstance(interface, ChefInterface):
+            return False
+        return any(
+            interface in declared.mro
+            for owner in chef_class.mro
+            for declared in owner.interfaces
+        )
+
+    def runtime_interfaces_of(self, value):
+        chef_class = value if isinstance(value, ChefClass) else getattr(value, "_chef_class", None)
+        if not isinstance(chef_class, ChefClass):
+            return []
+        found = []
+        for interface in chef_class.interfaces:
+            for item in interface.mro:
+                if item not in found:
+                    found.append(item)
+        return found
+
+    def runtime_members_of(self, value):
+        if isinstance(value, ChefInstance):
+            names = set(value._attributes)
+            for cls in value._chef_class.mro:
+                names.update(cls.methods)
+            return sorted(names)
+        if isinstance(value, ChefClass):
+            return sorted({name for cls in value.mro for name in cls.methods})
+        if isinstance(value, ChefInterface):
+            return sorted(value.all_methods())
+        return sorted(name for name in dir(value) if not name.startswith("_"))
+
+    def runtime_mro_of(self, value):
+        chef_class = value if isinstance(value, ChefClass) else getattr(value, "_chef_class", None)
+        if isinstance(chef_class, ChefClass):
+            return list(chef_class.mro)
+        if isinstance(value, ChefInterface):
+            return list(value.mro)
+        return [type(value)]
+
+    def runtime_interface_methods(self, interface):
+        if not isinstance(interface, ChefInterface):
+            raise ChefError("interface_methods() expects an interface.", self.current_filename)
+        return sorted(interface.all_methods())
+
+    def runtime_methods_of(self, value):
+        if isinstance(value, ChefInstance):
+            chef_class = value._chef_class
+        elif isinstance(value, ChefClass):
+            chef_class = value
+        else:
+            return []
+        names = set()
+        for cls in chef_class.mro:
+            for name, member in cls.methods.items():
+                if isinstance(member, MethodKind) and member.kind in ("staticmethod", "classmethod"):
+                    names.add(name)
+                elif not isinstance(member, PropertySpec):
+                    names.add(name)
+        return sorted(names)
+
+    def runtime_properties_of(self, value):
+        chef_class = value if isinstance(value, ChefClass) else getattr(value, "_chef_class", None)
+        if not isinstance(chef_class, ChefClass):
+            return []
+        return sorted({name for cls in chef_class.mro for name, member in cls.methods.items() if isinstance(member, PropertySpec)})
+
+    def call_class_method(self, chef_class, function, arguments, keyword_arguments=None):
+        parameters = list(function.parameters)
+        if not parameters or parameters[0] not in ("cls", "class"):
+            raise ChefError(f"Class method '{function.name}' must declare cls as its first parameter.", self.current_filename, function.line)
+        return self.invoke_function(function, (chef_class, *arguments), keyword_arguments or {}, getattr(function, "closure", None) or self.environment, getattr(function, "_chef_defaults", {}))
+
+    def call_method(self, instance, function, arguments, keyword_arguments=None):
+        parameters = list(function.parameters)
+        if not parameters or parameters[0] != "self":
+            raise ChefError(f"Method '{function.name}' must declare self as its first parameter.", self.current_filename, function.line)
+        return self.invoke_function(
+            function,
+            (instance, *arguments),
+            keyword_arguments or {},
+            getattr(function, "closure", None) or self.environment,
+            getattr(function, "_chef_defaults", {}),
+            instance._type_bindings,
+        )
 
     def execute_command(self, node):
         if self.command_handler is None:
@@ -1187,6 +2130,12 @@ class ChefInterpreter:
             return node.value
 
         if isinstance(node, ast.Name):
+            if node.id == "super" and self.environment.contains("self"):
+                instance = self.environment.get("self")
+                if isinstance(instance, ChefInstance):
+                    owner = self.environment.get_or("__class__", instance._chef_class)
+                    return lambda: ChefSuper(instance, owner)
+
             filesystem_function = self.get_filesystem_function(
                 node.id
             )
@@ -1194,14 +2143,35 @@ class ChefInterpreter:
             if filesystem_function is not None:
                 return filesystem_function
 
+            if node.id == "input":
+                return self.input_function
+
+            if self.environment.contains(node.id):
+                return self.environment.get(node.id)
+
+            custom_builtins = {
+                "type_of": self.runtime_type_of,
+                "is_type": self.runtime_is_type,
+                "isinstance": self.runtime_isinstance,
+                "issubclass": self.runtime_issubclass,
+                "members_of": self.runtime_members_of,
+                "methods_of": self.runtime_methods_of,
+                "properties_of": self.runtime_properties_of,
+                "interfaces_of": self.runtime_interfaces_of,
+                "implements": self.runtime_implements,
+                "dir": self.runtime_members_of,
+                "mro_of": self.runtime_mro_of,
+                "interface_methods": self.runtime_interface_methods,
+                "is_interface": lambda value: isinstance(value, ChefInterface),
+            }
+            if node.id in custom_builtins:
+                return custom_builtins[node.id]
+
             if node.id in self.SAFE_BUILTINS:
                 return self.SAFE_BUILTINS[node.id]
 
             if self.environment.has_function(node.id):
-                return lambda *args: self.call_function(
-                    node.id,
-                    list(args),
-                )
+                return self.environment.get_function(node.id)
 
             if self.environment.has_plugin(node.id):
                 return self.environment.get_plugin(node.id)
@@ -1232,40 +2202,68 @@ class ChefInterpreter:
                 for key, value in zip(node.keys, node.values)
             }
 
-        if isinstance(node, ast.BinOp):
-            operation = self.BINARY_OPERATORS.get(
-                type(node.op)
-            )
+        if isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            return self.evaluate_comprehension(node)
 
-            if operation is None:
-                raise ChefError(
-                    "Unsupported binary operator."
-                )
+        if isinstance(node, ast.BinOp):
+            symbols = {
+                ast.Add: "+", ast.Sub: "-", ast.Mult: "*",
+                ast.Div: "/", ast.FloorDiv: "//", ast.Mod: "%",
+                ast.Pow: "**", ast.BitAnd: "&", ast.BitOr: "|",
+                ast.BitXor: "^", ast.LShift: "<<", ast.RShift: ">>",
+            }
+            symbol = symbols.get(type(node.op))
+            if symbol is None:
+                raise ChefError("Unsupported binary operator.")
 
             left = self.evaluate_ast(node.left)
             right = self.evaluate_ast(node.right)
 
             if isinstance(node.op, ast.Pow):
-                if abs(right) > self.MAX_EXPONENT:
-                    raise ChefError(
-                        "Exponent is too large."
-                    )
+                try:
+                    if abs(right) > self.MAX_EXPONENT:
+                        raise ChefError("Exponent is too large.")
+                except TypeError:
+                    pass
 
-            return operation(left, right)
+            overload_names = {
+                "+": "__add__", "-": "__sub__", "*": "__mul__", "/": "__truediv__",
+                "//": "__floordiv__", "%": "__mod__", "**": "__pow__", "&": "__and__",
+                "|": "__or__", "^": "__xor__", "<<": "__lshift__", ">>": "__rshift__",
+            }
+            try:
+                if isinstance(left, ChefInstance) and symbol in overload_names:
+                    overloaded = left._operator(overload_names[symbol], right)
+                    if overloaded is not NotImplemented:
+                        return overloaded
+                if isinstance(right, ChefInstance) and symbol in overload_names:
+                    reverse_names = {"+": "__radd__", "-": "__rsub__", "*": "__rmul__", "/": "__rtruediv__", "//": "__rfloordiv__", "%": "__rmod__", "**": "__rpow__"}
+                    reverse_name = reverse_names.get(symbol)
+                    if reverse_name:
+                        overloaded = right._operator(reverse_name, left)
+                        if overloaded is not NotImplemented:
+                            return overloaded
+                return runtime_apply_binary(symbol, left, right)
+            except Exception as error:
+                if isinstance(error, ChefError):
+                    raise
+                raise ChefError(str(error)) from error
 
         if isinstance(node, ast.UnaryOp):
-            operation = self.UNARY_OPERATORS.get(
-                type(node.op)
-            )
-
-            if operation is None:
-                raise ChefError(
-                    "Unsupported unary operator."
-                )
-
-            return operation(
-                self.evaluate_ast(node.operand)
-            )
+            symbols = {ast.UAdd: "+", ast.USub: "-", ast.Not: "not"}
+            symbol = symbols.get(type(node.op))
+            if symbol is None:
+                raise ChefError("Unsupported unary operator.")
+            try:
+                operand = self.evaluate_ast(node.operand)
+                unary_name = {"+": "__pos__", "-": "__neg__"}.get(symbol)
+                if isinstance(operand, ChefInstance) and unary_name:
+                    overloaded = operand._operator(unary_name)
+                    if overloaded is not NotImplemented:
+                        return overloaded
+                return runtime_apply_unary(symbol, operand)
+            except Exception as error:
+                raise ChefError(str(error)) from error
 
         if isinstance(node, ast.BoolOp):
             if isinstance(node.op, ast.And):
@@ -1299,16 +2297,28 @@ class ChefInterpreter:
             ):
                 right = self.evaluate_ast(comparator)
 
-                operation = self.COMPARISON_OPERATORS.get(
-                    type(operation_node)
-                )
-
-                if operation is None:
-                    raise ChefError(
-                        "Unsupported comparison operator."
-                    )
-
-                if not operation(left, right):
+                symbols = {
+                    ast.Eq: "==", ast.NotEq: "!=", ast.Lt: "<",
+                    ast.LtE: "<=", ast.Gt: ">", ast.GtE: ">=",
+                    ast.In: "in", ast.NotIn: "not in",
+                    ast.Is: "is", ast.IsNot: "is not",
+                }
+                symbol = symbols.get(type(operation_node))
+                if symbol is None:
+                    raise ChefError("Unsupported comparison operator.")
+                comparison_names = {"==": "__eq__", "!=": "__ne__", "<": "__lt__", "<=": "__le__", ">": "__gt__", ">=": "__ge__"}
+                try:
+                    matched = NotImplemented
+                    if isinstance(left, ChefInstance) and symbol in comparison_names:
+                        matched = left._operator(comparison_names[symbol], right)
+                    if matched is NotImplemented and isinstance(right, ChefInstance) and symbol in comparison_names:
+                        reverse = {"<": "__gt__", "<=": "__ge__", ">": "__lt__", ">=": "__le__", "==": "__eq__", "!=": "__ne__"}[symbol]
+                        matched = right._operator(reverse, left)
+                    if matched is NotImplemented:
+                        matched = runtime_compare(symbol, left, right)
+                except Exception as error:
+                    raise ChefError(str(error)) from error
+                if not matched:
                     return False
 
                 left = right
@@ -1324,7 +2334,8 @@ class ChefInterpreter:
         if isinstance(node, ast.Subscript):
             value = self.evaluate_ast(node.value)
             index = self.evaluate_ast(node.slice)
-
+            if isinstance(value, ChefClass):
+                return value[index]
             return value[index]
 
         if isinstance(node, ast.Slice):
@@ -1346,12 +2357,11 @@ class ChefInterpreter:
             return slice(lower, upper, step)
 
         if isinstance(node, ast.Attribute):
-            if node.attr.startswith("_"):
-                raise ChefError(
-                    "Private attributes are not accessible."
-                )
-
             value = self.evaluate_ast(node.value)
+            if node.attr.startswith("_"):
+                current_self = self.environment.get_or("self")
+                if not isinstance(value, ChefInstance) or current_self is not value:
+                    raise ChefError("Private attributes are not accessible outside their instance methods.")
 
             if isinstance(value, dict):
                 if node.attr in value:
@@ -1361,9 +2371,55 @@ class ChefInterpreter:
                     f"Dictionary key '{node.attr}' does not exist."
                 )
 
+            if isinstance(value, ChefInstance):
+                try:
+                    return getattr(value, node.attr)
+                except AttributeError as error:
+                    raise ChefError(str(error)) from error
+
+            if isinstance(value, ChefSuper):
+                try:
+                    return getattr(value, node.attr)
+                except AttributeError as error:
+                    raise ChefError(str(error)) from error
+
+            if isinstance(value, ChefClass):
+                member = value.find_member(node.attr)
+                if isinstance(member, MethodKind):
+                    if member.kind == "staticmethod":
+                        return lambda *args, **kwargs: self.invoke_function(member.function, args, kwargs, member.function.closure, getattr(member.function, "_chef_defaults", {}))
+                    if member.kind == "classmethod":
+                        return lambda *args, **kwargs: self.call_class_method(value, member.function, args, kwargs)
+                    raise ChefError(f"Abstract method '{node.attr}' cannot be called directly.")
+                if member is not None and not isinstance(member, PropertySpec):
+                    return member
+                raise ChefError(f"Class attribute '{node.attr}' does not exist.")
+
+            safe_runtime_attribute = (
+                isinstance(value, enum.Enum)
+                or isinstance(value, (Option, Result))
+                or hasattr(type(value), "_fields")
+                or isinstance(value, StructBase)
+                or isinstance(value, (Channel, ConcurrentList, CancellationToken))
+                or isinstance(value, (threading.Semaphore, threading.Event, threading.Barrier, threading.Condition))
+                or isinstance(value, type(threading.Lock()))
+                or isinstance(value, type(threading.RLock()))
+                or (
+                    isinstance(value, type)
+                    and issubclass(value, enum.Enum)
+                )
+            )
+
+            if safe_runtime_attribute:
+                if not hasattr(value, node.attr):
+                    raise ChefError(
+                        f"Runtime attribute '{node.attr}' does not exist."
+                    )
+                return getattr(value, node.attr)
+
             if not self.is_plugin_object(value):
                 raise ChefError(
-                    "Attribute access is restricted to imported plugins."
+                    "Attribute access is restricted to imported plugins and supported runtime values."
                 )
 
             if not hasattr(value, node.attr):
@@ -1373,6 +2429,31 @@ class ChefInterpreter:
 
             return getattr(value, node.attr)
 
+        if isinstance(node, ast.Lambda):
+            parameter_names = [argument.arg for argument in node.args.args]
+            if node.args.vararg or node.args.kwarg or node.args.kwonlyargs:
+                raise ChefError("Advanced lambda parameters are not supported.")
+            if node.args.defaults:
+                raise ChefError("Lambda default arguments are not supported.")
+            closure = self.environment
+
+            def lambda_function(*arguments):
+                if len(arguments) != len(parameter_names):
+                    raise ChefError(
+                        f"Lambda expects {len(parameter_names)} arguments, received {len(arguments)}."
+                    )
+                previous = self.environment
+                scope = closure.child("lambda")
+                self.environment = scope
+                try:
+                    for name, value in zip(parameter_names, arguments):
+                        scope.declare(name, value)
+                    return self.evaluate_ast(node.body)
+                finally:
+                    self.environment = previous
+
+            return lambda_function
+
         if isinstance(node, ast.Call):
             function = self.evaluate_ast(node.func)
 
@@ -1381,22 +2462,30 @@ class ChefInterpreter:
                     "Expression target is not callable."
                 )
 
-            arguments = [
-                self.evaluate_ast(argument)
-                for argument in node.args
-            ]
+            arguments = []
+            for argument in node.args:
+                if isinstance(argument, ast.Starred):
+                    expanded = self.evaluate_ast(argument.value)
+                    arguments.extend(expanded)
+                else:
+                    arguments.append(self.evaluate_ast(argument))
 
             keyword_arguments = {}
-
             for keyword in node.keywords:
+                value = self.evaluate_ast(keyword.value)
                 if keyword.arg is None:
-                    raise ChefError(
-                        "Unpacking keyword arguments is not supported."
-                    )
-
-                keyword_arguments[keyword.arg] = (
-                    self.evaluate_ast(keyword.value)
-                )
+                    if not isinstance(value, dict):
+                        raise ChefError("Unpacked keyword arguments must be a dictionary.")
+                    for key, item in value.items():
+                        if not isinstance(key, str):
+                            raise ChefError("Keyword argument names must be strings.")
+                        if key in keyword_arguments:
+                            raise ChefError(f"Duplicate keyword argument '{key}'.")
+                        keyword_arguments[key] = item
+                else:
+                    if keyword.arg in keyword_arguments:
+                        raise ChefError(f"Duplicate keyword argument '{keyword.arg}'.")
+                    keyword_arguments[keyword.arg] = value
 
             return function(
                 *arguments,
@@ -1406,6 +2495,73 @@ class ChefInterpreter:
         raise ChefError(
             f"Unsupported expression: {type(node).__name__}."
         )
+
+    def evaluate_comprehension(self, node):
+        outer_environment = self.environment
+
+        def generate(index, scope):
+            if index >= len(node.generators):
+                for condition in node.generators[-1].ifs:
+                    if not self.evaluate_ast(condition):
+                        return
+                if isinstance(node, ast.DictComp):
+                    yield (self.evaluate_ast(node.key), self.evaluate_ast(node.value))
+                else:
+                    yield self.evaluate_ast(node.elt)
+                return
+
+            generator_clause = node.generators[index]
+            iterable = self.evaluate_ast(generator_clause.iter)
+            for item in iterable:
+                child = scope.child("comprehension")
+                self.environment = child
+                try:
+                    self.assign_comprehension_target(generator_clause.target, item)
+                    accepted = all(self.evaluate_ast(condition) for condition in generator_clause.ifs)
+                    if accepted:
+                        if index + 1 == len(node.generators):
+                            if isinstance(node, ast.DictComp):
+                                result = (self.evaluate_ast(node.key), self.evaluate_ast(node.value))
+                            else:
+                                result = self.evaluate_ast(node.elt)
+                            self.environment = scope
+                            yield result
+                        else:
+                            yield from generate(index + 1, child)
+                finally:
+                    self.environment = scope
+
+        def values():
+            self.environment = outer_environment
+            try:
+                yield from generate(0, outer_environment)
+            finally:
+                self.environment = outer_environment
+
+        if isinstance(node, ast.GeneratorExp):
+            return values()
+        generated = list(values())
+        if isinstance(node, ast.SetComp):
+            return set(generated)
+        if isinstance(node, ast.DictComp):
+            return dict(generated)
+        return generated
+
+    def assign_comprehension_target(self, target, value):
+        if isinstance(target, ast.Name):
+            self.environment.assign(target.id, value)
+            return
+        if isinstance(target, (ast.Tuple, ast.List)):
+            try:
+                values = list(value)
+            except TypeError as error:
+                raise ChefError("Cannot unpack non-iterable comprehension value.") from error
+            if len(values) != len(target.elts):
+                raise ChefError("Comprehension unpacking has the wrong number of values.")
+            for child, item in zip(target.elts, values):
+                self.assign_comprehension_target(child, item)
+            return
+        raise ChefError("Unsupported comprehension assignment target.")
 
     def is_plugin_object(self, value):
         if not isinstance(value, ModuleType):

@@ -1,0 +1,22 @@
+match ["Chef", 5]
+    case [name, version]
+        print "Language: " + name
+        print "Version: " + str(version)
+    case _
+        print "Unknown project"
+endmatch
+
+match 3
+    case 1 | 2 | 3
+        print "Small value"
+    case int()
+        print "Another integer"
+    case _
+        print "Something else"
+endmatch
+
+match {"status": "ok", "code": 200}
+    case {"status": status, "code": code}
+        print status
+        print code
+endmatch

@@ -1,0 +1,21 @@
+def square(value)
+    return value * value
+endef
+
+let first = thread_spawn(square, 1)
+let second = thread_spawn(square, 2)
+let third = thread_spawn(square, 3)
+let fourth = thread_spawn(square, 4)
+
+let results = [join(first), join(second), join(third), join(fourth)]
+print results
+
+let messages = Channel()
+messages.send("hello from a worker")
+print messages.receive()
+messages.close()
+
+let shared = ConcurrentList()
+shared.append(10)
+shared.append(20)
+print shared.snapshot()

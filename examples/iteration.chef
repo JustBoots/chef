@@ -1,0 +1,40 @@
+class Counter
+    def init(self, limit)
+        let self.limit = limit
+        let self.value = 0
+    endef
+
+    def __iter__(self)
+        return self
+    endef
+
+    def __next__(self)
+        if self.value >= self.limit
+            stop_iteration()
+        endif
+        let current = self.value
+        set self.value = self.value + 1
+        return current
+    endef
+endclass
+
+print "Built-in iteration:"
+for value in ["Chef", "supports", "iteration"]
+    print value
+endfor
+
+print "Custom iterator:"
+for number in Counter(5)
+    print number
+endfor
+
+print "Generator iteration:"
+def generated_values()
+    yield 10
+    yield 20
+    yield 30
+endef
+
+for number in generated_values()
+    print number
+endfor

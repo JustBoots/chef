@@ -1,0 +1,26 @@
+def add_exclamation(function)
+    def wrapper(*args, **kwargs)
+        return function(*args, **kwargs) + "!"
+    endef
+    return wrapper
+endef
+
+def make_greeter(greeting="Hello")
+    @add_exclamation
+    def greet(name)
+        return greeting + ", " + name
+    endef
+    return greet
+endef
+
+greet = make_greeter("Welcome")
+print greet("Chef")
+
+
+def summarize(first, *items, **details)
+    print first
+    print items
+    print details
+endef
+
+summarize("main", "extra one", "extra two", language="Chef", version=5)

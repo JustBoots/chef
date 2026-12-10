@@ -1,0 +1,15 @@
+async def values():
+    yield 10
+    await async_sleep(0.01)
+    yield 20
+    yield 30
+endef
+
+async def main():
+    let total = 0
+    async for value in values():
+        total += value
+    endfor
+    print total
+    return total
+endef

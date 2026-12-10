@@ -1,0 +1,35 @@
+T = TypeVar("T")
+
+def first(values: List[T]) -> T
+    return values[0]
+endef
+
+print first([10, 20, 30])
+print first(["Chef", "Terminal"])
+
+def find_value(values: Dict[str, List[int]]) -> Optional[int]
+    if len(values["numbers"]) > 0
+        return values["numbers"][0]
+    endif
+    return null
+endef
+
+print find_value({"numbers": [7, 8, 9]})
+
+class Box[T]
+    def init(self, value: T)
+        self.value = value
+    endef
+
+    def get(self) -> T
+        return self.value
+    endef
+endclass
+
+integer_box = Box[int](42)
+string_box = Box[str]("generic classes")
+
+print integer_box.get()
+print string_box.get()
+print isinstance(integer_box, Box[int])
+print isinstance(integer_box, Box[str])

@@ -1,0 +1,51 @@
+class Math
+    @staticmethod
+    def double(value)
+        return value * 2
+    endef
+endclass
+
+class Box
+    def init(self, value)
+        self._value = value
+    endef
+
+    @property
+    def value(self)
+        return self._value
+    endef
+
+    @value.setter
+    def value(self, new_value)
+        self._value = new_value
+    endef
+endclass
+
+class Root
+    def describe(self)
+        return "root"
+    endef
+endclass
+
+class Left(Root)
+    def describe(self)
+        return "left-" + super().describe()
+    endef
+endclass
+
+class Right(Root)
+    def describe(self)
+        return "right-" + super().describe()
+    endef
+endclass
+
+class Combined(Left, Right)
+endclass
+
+print Math.double(6)
+box = Box(10)
+print box.value
+box.value = 20
+print box.value
+combined = Combined()
+print combined.describe()

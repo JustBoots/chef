@@ -1,0 +1,46 @@
+interface Drawable
+    def draw(self)
+    endef
+endinterface
+
+interface Resizable
+    def resize(self, width, height)
+    endef
+endinterface
+
+interface Animated : Drawable
+    def play(self)
+    endef
+endinterface
+
+class Sprite : Resizable, Animated
+    def init(self, name)
+        self.name = name
+        self.width = 1
+        self.height = 1
+    endef
+
+    def draw(self)
+        return "Drawing " + self.name
+    endef
+
+    def play(self)
+        return "Animating " + self.name
+    endef
+
+    def resize(self, width, height)
+        self.width = width
+        self.height = height
+    endef
+endclass
+
+sprite = Sprite("Chef")
+print sprite.draw()
+print sprite.play()
+print isinstance(sprite, Drawable)
+print isinstance(sprite, Animated)
+print implements(sprite, Resizable)
+print interfaces_of(sprite)
+print methods_of(sprite)
+print members_of(sprite)
+print mro_of(sprite)

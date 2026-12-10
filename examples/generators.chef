@@ -1,0 +1,25 @@
+def count_up_to(limit)
+    let number = 1
+    while number <= limit
+        yield number
+        set number = number + 1
+    endwhile
+endef
+
+def labels()
+    yield "first"
+    yield "second"
+endef
+
+def combined()
+    yield "begin"
+    yield from labels()
+    yield "finish"
+endef
+
+let numbers = count_up_to(5)
+print next(numbers)
+print next(numbers)
+print list(numbers)
+
+print list(combined())

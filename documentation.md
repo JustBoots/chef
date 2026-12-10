@@ -37,6 +37,7 @@
 24. [Errors, limits and troubleshooting](#24-errors-limits-and-troubleshooting)
 25. [Complete example project](#25-complete-example-project)
 26. [Language quick reference](#26-language-quick-reference)
+27. [Classes and object-oriented programming](#27-classes-and-object-oriented-programming)
 
 ---
 
@@ -645,9 +646,97 @@ endef
 add(10, 5)
 ```
 
-The number of supplied arguments must match the number of parameters.
+Chef supports positional arguments, named keyword arguments and default values:
 
-## 11.4 Returning values
+```chef
+def greet(name, greeting="Hello")
+    return greeting + " " + name
+endef
+
+print greet("Ada")
+print greet("Grace", greeting="Hi")
+```
+
+Arguments can be supplied by name in any order:
+
+```chef
+def describe(name, age)
+    print name + " is " + str(age)
+endef
+
+describe(age=30, name="Ada")
+```
+
+## 11.4 Variadic parameters
+
+Use `*name` to collect extra positional arguments into a tuple and `**name` to collect extra keyword arguments into a dictionary:
+
+```chef
+def inspect(first, *rest, **options)
+    print first
+    print rest
+    print options
+endef
+
+inspect("apple", "pear", "plum", colour="green", fresh=true)
+```
+
+The `*args` and `**kwargs` names are conventions; Chef lets you choose other valid parameter names.
+
+## 11.5 First-class functions
+
+Functions can be assigned to variables, passed to other functions and returned from functions:
+
+```chef
+def multiply(a, b)
+    return a * b
+endef
+
+operation = multiply
+print operation(6, 7)
+```
+
+## 11.6 Nested functions and closures
+
+A function can be defined inside another function. The inner function retains access to the enclosing function's scope, even after the outer function returns:
+
+```chef
+def make_adder(amount)
+    def add(value)
+        return amount + value
+    endef
+    return add
+endef
+
+add_five = make_adder(5)
+print add_five(7)
+```
+
+This retained enclosing scope is called a closure.
+
+## 11.7 Decorators
+
+A decorator receives a function and returns a callable that replaces it. Use `@decorator_name` immediately before a function definition:
+
+```chef
+def add_exclamation(function)
+    def wrapper(*args, **kwargs)
+        return function(*args, **kwargs) + "!"
+    endef
+    return wrapper
+endef
+
+@add_exclamation
+def greet(name)
+    return "Hello " + name
+endef
+
+print greet("Ada")
+```
+
+Multiple decorators are applied from the bottom up, just like nested function calls.
+
+## 11.8 Returning values
 
 Use `return` to send a value back to the caller:
 
@@ -662,7 +751,7 @@ print total
 
 A function that reaches its end without returning a value returns `null`.
 
-## 11.5 Local scope
+## 11.9 Local scope
 
 Function parameters and variables declared inside a function belong to that function's local scope.
 
@@ -680,7 +769,7 @@ example()
 
 A function can read variables from an enclosing scope. Variables declared inside the function are not automatically added to the outer scope.
 
-## 11.6 Recursion
+## 11.10 Recursion
 
 A function can call itself. This is called recursion.
 
@@ -698,6 +787,121 @@ countdown(5)
 ```
 
 Chef limits function recursion depth to 100 calls.
+
+
+## 11.11 Generator functions
+
+A generator function produces values one at a time. Use `yield` instead of `return` when you want to pause the function and provide a value to the caller:
+
+```chef
+def count_up_to(limit)
+    let number = 1
+    while number <= limit
+        yield number
+        set number = number + 1
+    endwhile
+endef
+
+let numbers = count_up_to(3)
+print next(numbers)
+print next(numbers)
+print next(numbers)
+```
+
+Calling `count_up_to(3)` creates a generator; it does not execute the function body immediately. Each call to `next()` resumes the function from its previous pause point. Local variables retain their values between requests.
+
+Use `list()` to consume all remaining values:
+
+```chef
+print list(count_up_to(5))
+```
+
+## 11.12 Delegating with `yield from`
+
+Use `yield from` to produce every value from another iterable or generator:
+
+```chef
+def letters()
+    yield "A"
+    yield "B"
+endef
+
+def all_values()
+    yield "Start"
+    yield from letters()
+    yield "End"
+endef
+
+print list(all_values())
+```
+
+## 11.13 Iterators and exhaustion
+
+Generators are iterators. Use `iter()` to obtain an iterator and `next()` to request its next value:
+
+```chef
+let values = iter([10, 20, 30])
+print next(values)
+print next(values)
+print next(values, "Finished")
+```
+
+When an iterator has no more values, `next(iterator)` raises `StopIteration`. Supply a second argument to `next()` to return a default value instead.
+
+A generator can also end with `return`; any value supplied to that `return` is not yielded. The generator simply becomes exhausted.
+
+**Current limits:** `yield` is a statement, not an expression. Generator `send()` semantics are not implemented yet. Existing generator expressions remain supported.
+
+## 11.14 `for ... in` loops
+
+Use `for` to process each value from an iterable. The loop ends with `endfor`:
+
+```chef
+for item in ["apple", "banana", "orange"]
+    print item
+endfor
+
+for number in range(5)
+    print number
+endfor
+```
+
+A `for` loop works with lists, tuples, strings, dictionaries, ranges, generator expressions and Chef generators. It evaluates the iterable once and requests values one at a time, so it can process lazy or very large iterables without first converting them into a list.
+
+## 11.15 Custom iterable classes
+
+A Chef class can implement the iterator protocol with `__iter__()` and `__next__()`. `__iter__()` should return the iterator, commonly `self`. `__next__()` returns one value at a time. Call `stop_iteration()` when no values remain:
+
+```chef
+class Counter
+    def init(limit)
+        let self.limit = limit
+        let self.value = 0
+    endef
+
+    def __iter__(self)
+        return self
+    endef
+
+    def __next__(self)
+        if self.value >= self.limit
+            stop_iteration()
+        endif
+
+        let current = self.value
+        set self.value = self.value + 1
+        return current
+    endef
+endclass
+
+for number in Counter(3)
+    print number
+endfor
+```
+
+`stop_iteration()` raises the iterator exhaustion signal. `StopIteration` is also available as a runtime exception type. Iteration limits protect loops from accidental infinite iteration.
+
+**Current limits:** `send()` and `throw()` on generators, asynchronous iteration, and `async for` are not implemented yet.
 
 ---
 
@@ -1748,6 +1952,8 @@ The example intentionally uses simple input checks so it can be followed without
 | `def` | Define a function. |
 | `endef` | End a function definition. |
 | `return` | Return from a function. |
+| `yield` | Produce a value from a generator and pause execution. |
+| `from` | Used with `yield` to delegate iteration. |
 | `import` | Import a Chef file or plugin. |
 | `go_to` | Jump to a label. |
 | `throw` | Raise a runtime error. |
@@ -1818,3 +2024,639 @@ Chef is actively developed. The implementation in the repository is the source o
 - **Issues and bug reports:** <https://github.com/JustBoots/chef/issues>
 
 When reporting a bug, include the Chef version, the smallest script that reproduces the problem, the command used to run it and the complete error message.
+
+
+# Runtime Type System
+
+Chef now has a runtime type registry. The language remains dynamically typed: variables do not need declared types, and assigning a value does not require a type annotation. The registry identifies values, provides type checks, and centralises conversions.
+
+## Inspecting values
+
+```chef
+print type_of(42)
+print type_of("hello")
+print type_of(Decimal("0.1"))
+
+print is_type(42, "int")
+print is_type("hello", "str")
+```
+
+`type_of(value)` returns the registered Chef type name as text. `is_type(value, name)` checks whether a value matches a registered type.
+
+## Converting values
+
+```chef
+number = cast("125", "int")
+decimal_value = cast("0.125", "Decimal")
+fraction_value = cast("1/3", "Fraction")
+path_value = cast("assets/images", "Path")
+```
+
+A conversion that cannot be completed raises a conversion error rather than silently returning an unrelated value.
+
+## Supported runtime types
+
+The first runtime registry includes:
+
+- Primitive and text: `int`, `float`, `complex`, `str`, `bool`, `null`
+- Exact numeric: `Decimal`, `Fraction`
+- Binary: `bytes`, `bytearray`, `memoryview`
+- Collections: `list`, `tuple`, `dict`, `set`, `frozenset`, `deque`, `Counter`, `defaultdict`, `OrderedDict`
+- Temporal: `date`, `time`, `datetime`, `timedelta`, `timezone`
+- Identifiers: `UUID`, `Enum`, `IntEnum`, `Flag`, `IntFlag`
+- Structured records: `NamedTuple`, `Struct`
+- Sequences and filesystem: `range`, `slice`, `Path`
+- Pattern matching: `Regex`
+- Functional and reflective categories: `Callable`, `Iterator`, `Iterable`, `Generator`, `type`
+- Special values: `Ellipsis`
+- Runtime wrappers: `Option`, `Result`
+
+Common aliases are accepted, including `integer` for `int`, `string` for `str`, `boolean` for `bool`, `decimal` for `Decimal`, and `uuid` for `UUID`. `BigInt` is an alias for `int`, because Python integers already support arbitrary precision.
+
+
+## Enumerations and structured records
+
+Enums provide named constants with stable values:
+
+```chef
+Colour = Enum("Colour", {"RED": 1, "GREEN": 2, "BLUE": 3})
+print Colour.RED
+print type_of(Colour.RED)
+
+Permission = IntFlag("Permission", {"READ": 1, "WRITE": 2})
+print Permission.READ | Permission.WRITE
+```
+
+`NamedTuple` creates an immutable tuple whose fields can be accessed by name. `Struct` creates a record with named fields and optional type metadata:
+
+```chef
+Point = Struct("Point", [("x", int), ("y", int)])
+point = Point(10, 20)
+print point.x
+print point.as_dict()
+point = point.replace(x=15)
+
+Pair = NamedTuple("Pair", [("left", int), ("right", int)])
+pair = Pair(4, 9)
+print pair.left
+```
+
+`Struct` instances support `as_dict()`, `replace(...)`, and iteration over their field values. These are runtime constructors; Chef source code does not yet have a class or enum declaration statement.
+
+## Option and Result values
+
+The runtime also provides generic wrapper foundations:
+
+- `Option.some(value)` represents a present value.
+- `Option.none()` represents no value.
+- `Result.ok(value)` represents success.
+- `Result.err(error)` represents failure.
+
+These wrappers are available to the runtime and plugin system. Richer language syntax and attribute access for them will be added in a later stage.
+
+## Python runtime API
+
+The registry and conversion functions can also be imported by Python extensions:
+
+```python
+from runtime import TYPE_REGISTRY, convert
+
+name = TYPE_REGISTRY.type_of(123).name
+converted = convert("123", "int")
+```
+
+This stage establishes the type infrastructure and exposes core inspection and conversion functions to Chef. It does not yet add static type annotations, generic type declarations, classes, or custom user-defined types in Chef source code.
+
+## Numeric arithmetic and promotion
+
+Chef applies a consistent promotion order for mixed numeric expressions:
+
+- `int` with `float` produces `float`.
+- `int` with `Fraction` produces `Fraction`.
+- `Fraction` with `float` produces `float`.
+- `int` or `Fraction` with `Decimal` produces `Decimal`.
+- `int`, `float`, or `Fraction` with `complex` produces `complex`.
+- `Decimal` and `float` cannot be mixed implicitly. Convert one operand explicitly with `cast`.
+- `Decimal` and `complex` cannot be mixed.
+
+Fractions remain exact when used with integers. Decimal operations use Python's decimal context and avoid first converting through binary floating point. Division by zero and incompatible operations are reported as Chef runtime errors.
+
+```chef
+print type_of(1 + 0.5)
+print type_of(1 + Fraction(1, 3))
+print type_of(1 + Decimal("0.1"))
+
+exact = Fraction(1, 3) + Fraction(1, 6)
+print exact
+
+precise = Decimal("0.1") + Decimal("0.2")
+print precise
+```
+
+
+# Stage 4: Advanced Collections and Iteration
+
+Chef includes advanced collection types and iterator utilities through its safe expression runtime.
+
+## Advanced collection types
+
+- `deque(iterable)` creates a double-ended queue. Use `append`, `appendleft`, `pop`, and `popleft` for efficient operations at either end.
+- `Counter(iterable)` counts hashable values and supports `most_common()`.
+- `defaultdict(factory)` creates missing values using a factory such as `list`, `set`, or `int`.
+- `set(iterable)` creates a mutable unique-value collection.
+- `frozenset(iterable)` creates an immutable unique-value collection.
+- `OrderedDict(iterable)` creates an ordered mapping.
+
+## Functional collection tools
+
+The expression runtime exposes `map`, `filter`, `reduce`, `enumerate`, `zip`, `sorted`, `reversed`, `iter`, `next`, `all`, `any`, and `sum`. Iterator-producing functions remain lazy until consumed. `reduce(function, iterable)` combines values into one result.
+
+Example:
+
+```chef
+let numbers = [1, 2, 3, 4, 5]
+let doubled = list(map(lambda value: value * 2, numbers))
+let even = list(filter(lambda value: value % 2 == 0, numbers))
+let total = reduce(lambda left, right: left + right, numbers)
+print doubled
+print even
+print total
+```
+
+## Comprehensions
+
+Chef expressions support list, set, and dictionary comprehensions, including filters and nested iteration. Generator expressions produce lazy iterators.
+
+```chef
+let squares = [value * value for value in range(6)]
+let even_squares = [value * value for value in range(10) if value % 2 == 0]
+let unique_remainders = {value % 3 for value in range(10)}
+let lookup = {value: value * value for value in range(5)}
+let total = sum(value * value for value in range(5))
+```
+
+Comprehension variables use an isolated scope and do not overwrite variables in the surrounding scope.
+
+## Iterator combinators
+
+The runtime also provides `chain`, `product`, `combinations`, `permutations`, and `accumulate` for building more advanced iteration pipelines. Convert an iterator to a list with `list(...)` when you need to inspect or reuse all its values.
+
+## Lambda expressions
+
+Lambda expressions create small anonymous functions for tools such as `map`, `filter`, and `reduce`. The current implementation supports positional parameters and a single expression body.
+
+# Stage 5A: Structured Exception Handling
+
+Chef supports structured error handling with `try`, `catch`, and `finally` blocks. Every `try` block must contain at least one `catch` or `finally` block. Blocks are closed with `endtry`.
+
+```chef
+try
+    value = 10 / 0
+catch error
+    print "The operation failed: " + error
+finally
+    print "Cleanup always runs."
+endtry
+```
+
+The `catch` variable is optional. When provided, it receives the error message as a string and exists only inside the catch scope. A `catch` block handles runtime exceptions raised while executing the try body. A `finally` block executes after successful execution, after a handled error, and before an unhandled error is re-raised.
+
+```chef
+try
+    print "This succeeds."
+catch
+    print "This will not run."
+endtry
+```
+
+`return`, `exit`, and control-flow jumps are not treated as ordinary runtime errors; they continue through the normal control-flow path while `finally` still executes.
+
+This is the first part of Stage 5. User-defined classes and inheritance, decorators, and statement-level `yield` are not implemented by this stage yet.
+
+
+# 27. Classes and object-oriented programming
+
+Chef supports user-defined classes, instances, constructors, instance attributes, methods, inheritance, method overriding and parent-method calls. Class definitions use `class` and `endclass`; each method uses the existing `def` and `endef` syntax.
+
+## 27.1 Defining a class
+
+```chef
+class Person
+    def init(self, name, age)
+        self.name = name
+        self.age = age
+    endef
+
+    def introduce(self)
+        return "My name is " + self.name
+    endef
+endclass
+
+person = Person("Ada", 36)
+print person.introduce()
+print person.age
+```
+
+`init` is the constructor. Chef creates the instance first, then calls `init` with the supplied arguments. The first parameter of every instance method must be `self`. Instance attributes are stored separately on each object.
+
+## 27.2 Methods and instance state
+
+```chef
+class BankAccount
+    def init(self, balance)
+        self.balance = balance
+    endef
+
+    def deposit(self, amount)
+        self.balance += amount
+        return self.balance
+    endef
+endclass
+
+account = BankAccount(100)
+print account.deposit(25)
+```
+
+Attribute assignment supports `=`, `+=`, `-=`, `*=`, and `/=`. Methods can return values using `return`. Calling a method without using its return value is a valid statement.
+
+## 27.3 Inheritance and overriding
+
+A class can inherit from one or more Chef classes. A child class inherits parent methods and can replace a method by defining one with the same name. Both the original parenthesized syntax and the C#-style colon syntax are supported.
+
+```chef
+class Animal
+    def init(self, name)
+        self.name = name
+    endef
+
+    def speak(self)
+        return "Some sound"
+    endef
+endclass
+
+class Dog() : Animal
+    def speak(self)
+        return "Woof! My name is " + self.name
+    endef
+endclass
+
+dog = Dog("Milo")
+print dog.speak()
+```
+
+If a child class does not define a constructor, it inherits the parent's constructor.
+
+## 27.4 Calling a parent method with super
+
+Inside an instance method, `super()` provides access to the parent class's methods.
+
+```chef
+class Animal
+    def speak(self)
+        return "Animal sound"
+    endef
+endclass
+
+class Dog(Animal)
+    def speak(self)
+        return super().speak() + " - Woof!"
+    endef
+endclass
+
+dog = Dog()
+print dog.speak()
+```
+
+## 27.5 Encapsulation
+
+Attributes beginning with an underscore are private to the instance's methods. An instance method can read and write its own private attributes, but ordinary code outside the instance methods cannot access them.
+
+```chef
+class Account
+    def init(self, pin)
+        self._pin = pin
+    endef
+
+    def check_pin(self, attempt)
+        return self._pin == attempt
+    endef
+endclass
+
+account = Account("1234")
+print account.check_pin("1234")
+```
+
+## 27.6 Current limitations
+
+Class bodies currently contain method definitions. Methods require an explicit `self` parameter. `type_of(instance)` returns its custom class name. `isinstance(instance, Class)` and `is_type(instance, "Class")` recognise inherited types, and `issubclass(Child, Parent)` checks Chef class inheritance.
+
+### 11.16 Advanced class features
+
+Chef classes support static methods, class methods, properties, multiple inheritance, abstract methods, and operator overloading.
+
+Static methods do not receive an automatic first argument:
+
+```chef
+class Math
+    @staticmethod
+    def double(value)
+        return value * 2
+    endef
+endclass
+
+print Math.double(5)
+```
+
+Class methods receive the class as their first argument, conventionally named `cls`:
+
+```chef
+class Item
+    @classmethod
+    def class_name(cls)
+        return cls
+    endef
+endclass
+```
+
+Properties use `@property` for a getter and `@name.setter` for a setter:
+
+```chef
+class Box
+    def init(self, value)
+        self._value = value
+    endef
+
+    @property
+    def value(self)
+        return self._value
+    endef
+
+    @value.setter
+    def value(self, new_value)
+        self._value = new_value
+    endef
+endclass
+```
+
+Multiple inheritance lists comma-separated base classes. You can use the familiar C#-style colon declaration, including an empty pair of parentheses after the class name:
+
+```chef
+class Flying
+    def move(self)
+        return "fly"
+    endef
+endclass
+
+class Swimming
+    def swim(self)
+        return "swim"
+    endef
+endclass
+
+class Duck() : Flying, Swimming
+endclass
+
+duck = Duck()
+print duck.move()
+print duck.swim()
+```
+
+The older `class Duck(Flying, Swimming)` form remains valid. Parentheses and colon parents can also be combined, for example `class Duck(Flying) : Swimming`. The class hierarchy uses a C3-style method resolution order, and `super()` continues lookup after the class whose method is currently running:
+
+```chef
+class Flying
+    def move(self)
+        return "fly"
+    endef
+endclass
+
+class Swimming
+    def swim(self)
+        return "swim"
+    endef
+endclass
+
+class Duck(Flying, Swimming)
+endclass
+```
+
+Use `@abstractmethod` to require subclasses to implement a method. A class with unimplemented abstract methods cannot be instantiated:
+
+```chef
+class Worker
+    @abstractmethod
+    def work(self)
+        return null
+    endef
+endclass
+```
+
+Operator methods include `__add__`, `__sub__`, `__mul__`, `__truediv__`, `__floordiv__`, `__mod__`, `__pow__`, bitwise methods, unary `__pos__` and `__neg__`, and comparisons `__eq__`, `__ne__`, `__lt__`, `__le__`, `__gt__`, and `__ge__`. Reverse arithmetic methods such as `__radd__` are also supported.
+
+Current limitations: descriptor customization and metaclasses are not implemented. Interfaces are checked when classes are declared; parameter-count compatibility is enforced, while full variance-aware signature compatibility is not yet implemented.
+
+### 11.17 Generic types and runtime annotations
+
+Chef supports generic collection annotations and generic functions. An annotation is opt-in: unannotated functions keep dynamic behaviour, while annotated parameters and return values are checked when the function runs.
+
+```chef
+T = TypeVar("T")
+
+def first(values: List[T]) -> T
+    return values[0]
+endef
+
+print first([10, 20])
+print first(["Chef", "Terminal"])
+```
+
+Supported type forms include `List[T]`, `Dict[K, V]`, `Set[T]`, `FrozenSet[T]`, `Tuple[T, ...]`, `Sequence[T]`, `Mapping[K, V]`, `Iterable[T]`, `Iterator[T]`, `Callable`, `Optional[T]`, `Union[A, B]`, `Literal[...]`, `Any`, `Never`, and `TypeVar("T")`. Built-in aliases such as `list[int]` and `dict[str, int]` are also accepted. Nested collection annotations validate their contents, not only the outer container.
+
+Parameter annotations use a colon. Return annotations use an arrow:
+
+```chef
+def format_score(score: int) -> str
+    return "Score: " + str(score)
+endef
+```
+
+Passing a value of the wrong type, or returning a value that violates the declared return type, raises a `ChefError`. `Optional[T]` accepts `null`; `Union[A, B]` accepts either type. `TypeVar` variables are inferred from arguments and reused for return checking.
+
+Generic classes declare type parameters in square brackets and are instantiated with concrete types:
+
+```chef
+class Box[T]
+    def init(self, value: T)
+        self.value = value
+    endef
+
+    def get(self) -> T
+        return self.value
+    endef
+endclass
+
+box = Box[int](42)
+print box.get()
+print isinstance(box, Box[int])
+```
+
+Generic class type arguments are enforced by annotated methods and constructors. `isinstance(value, Box[int])` checks both the class and its specialization. Generic classes currently require explicit type arguments when instantiated. Generic inheritance specialization, class-level field annotations, static analysis before execution, and variance controls are not implemented yet.
+
+
+### 11.18 Interfaces and reflection
+
+Interfaces define method contracts independently of class inheritance. Declare an interface with `interface` / `endinterface`; each method signature uses `def` and `endef` with an empty body:
+
+```chef
+interface Drawable
+    def draw(self)
+    endef
+endinterface
+
+interface Resizable
+    def resize(self, width: int, height: int)
+    endef
+endinterface
+
+class Sprite : Drawable, Resizable
+    def draw(self)
+        return "drawn"
+    endef
+
+    def resize(self, width: int, height: int)
+        self.width = width
+        self.height = height
+    endef
+endclass
+```
+
+A class may implement multiple interfaces while also inheriting classes. Interfaces may inherit other interfaces with `interface Child : Parent`. The class declaration is checked for every required method and its parameter count. A missing method or incompatible parameter count raises an error before the class is registered. Implemented interfaces are inherited by subclasses.
+
+Use `isinstance(value, Interface)`, `issubclass(Class, Interface)`, `implements(value, Interface)`, and `is_type(value, "InterfaceName")` to test interface support.
+
+Reflection helpers include:
+
+- `members_of(value)` or `dir(value)` — visible instance members and class methods/properties.
+- `methods_of(value)` — methods, excluding properties.
+- `properties_of(value)` — declared property names.
+- `interfaces_of(value)` — implemented interfaces, including inherited interface contracts.
+- `interface_methods(Interface)` — all required methods on an interface.
+- `mro_of(value)` — class or interface method-resolution order.
+- `is_interface(value)` — checks whether a value is an interface declaration.
+- `getattr`, `setattr`, and `hasattr` — dynamic attribute access.
+
+Reflection returns names as lists of strings. `members_of` on an instance includes its stored attributes; on a class it includes declared and inherited members.
+
+### 11.19 Pattern matching
+
+Chef supports statement-based pattern matching with `match`, `case`, and `endmatch`:
+
+```chef
+match value
+    case 1
+        print "one"
+    case [name, version]
+        print name
+        print version
+    case _
+        print "fallback"
+endmatch
+```
+
+Supported patterns:
+
+- Literal values such as strings, numbers, booleans, and `null`.
+- `_` wildcard, which matches any value without binding it.
+- Capture names such as `case result`, which bind the matched value inside that case.
+- Sequence destructuring with lists and tuples, for example `[first, second]`.
+- Mapping destructuring with dictionaries, for example `{"name": app}`.
+- OR patterns such as `case 1 | 2 | 3`.
+- Type patterns such as `case int()` and `case MyClass()`.
+
+Cases are checked from top to bottom; only the first matching case executes. A failed destructuring attempt does not leak partially captured variables. Capture variables are scoped to the selected case. A match with no matching case does nothing. Match statements also work inside generator functions, including cases that yield values.
+
+Pattern guards, class positional/keyword attribute patterns, starred sequence captures, and asynchronous pattern matching are not implemented in this release.
+
+## 11.20 Asynchronous programming
+
+Chef supports asynchronous functions with `async def`. Calling an asynchronous function creates a lazy coroutine; it does not execute the function immediately. A coroutine can be awaited from another asynchronous function:
+
+```chef
+async def fetch_value()
+    await async_sleep(0.1)
+    return 42
+endef
+
+async def main()
+    let value = await fetch_value()
+    print value
+    return value
+endef
+```
+
+The asynchronous runtime exposes:
+
+- `async_sleep(seconds)` / `sleep(seconds)` to suspend the current task.
+- `create_task(coroutine)` to schedule a coroutine concurrently.
+- `gather(coroutine1, coroutine2, ...)` to await multiple operations and collect their results.
+
+The runtime uses Python's `asyncio` event loop and task scheduler. Coroutine execution contexts use task-local environment state, so concurrent Chef functions do not overwrite one another's local scopes. Await is currently supported as a standalone statement, in `return`, `print`, and simple variable assignments. Await nested inside arbitrary expressions is not yet supported. Async class methods are supported. To start a top-level coroutine from Python, pass the returned Chef coroutine to `asyncio.run()`.
+
+See `examples/async_programming.chef` for a concurrent task example.
+
+### 11.21 Asynchronous iteration and context management
+
+Stage 5L adds asynchronous generators, `async for`, `async with`, and asynchronous protocols for Chef classes. Async generator functions are declared with `async def` and use `yield`; they are lazy and produce values only when consumed. `yield from` can delegate to synchronous or asynchronous iterables.
+
+```chef
+async def values():
+    yield 10
+    await async_sleep(0.01)
+    yield 20
+endef
+
+async def total_values():
+    let total = 0
+    async for value in values():
+        total += value
+    endfor
+    return total
+endef
+```
+
+Chef classes can implement `__aiter__` and asynchronous `__anext__` methods. `stop_async_iteration()` ends a custom async iterator. Async context managers implement asynchronous `__aenter__` and `__aexit__` methods and are used with `async with expression [as name]` / `endasyncwith`. The exit method is called on normal completion, return, and exceptions; returning true suppresses an exception. Async generator cleanup is available through `aclose()`.
+
+Async iteration and context management are supported inside asynchronous functions and asynchronous generators. They are not available in synchronous function bodies.
+
+## 11.21 Concurrency and parallel execution
+
+Stage 5M adds native access to Python's concurrency primitives through Chef's safe runtime interface. `thread_spawn(function, *args)` (also `spawn`) schedules a callable in a shared thread pool and returns a future. `join(task, timeout)` waits for its result and re-raises exceptions raised by the worker. `cancel_task(task)` attempts to cancel a task that has not started. `process_spawn(function, *args)` submits a picklable callable to a process pool for CPU-parallel work; functions and arguments must be serializable by Python's multiprocessing machinery.
+
+Synchronization primitives include `Lock`, `RLock`, `Semaphore`, `BoundedSemaphore`, `Event`, `Barrier`, and `Condition`. `CancellationToken` provides cooperative cancellation state through `cancel()`, `is_cancelled()`, `wait()`, and its `cancelled` property. Cancellation does not forcibly terminate a running thread; worker code must check its token and stop cooperatively.
+
+`Channel(capacity=0)` provides thread-safe message passing. A capacity of zero creates an unbounded channel; positive capacities apply backpressure. Use `send(value)`, `receive(timeout)`, `try_receive()`, and `close()`. Receiving from a closed, drained channel raises `EOFError`; sending to a closed channel raises `RuntimeError`.
+
+`ConcurrentList` provides a lock-protected list with `append`, `extend`, `get`, `pop`, indexing, `snapshot`, and iteration over a stable snapshot. It is useful when multiple threads need a shared collection. Ordinary Chef lists and dictionaries are not automatically made thread-safe; protect shared mutations with a lock or use a concurrent container.
+
+Thread pools are suitable for I/O-bound work and tasks that spend time waiting. Python's global interpreter lock can limit CPU-bound Python code in threads. Use `process_spawn` for CPU-bound work, and pass only picklable callables and arguments. Process-pool startup and import rules vary by platform; Windows applications should invoke process work from a properly guarded application entry point. Futures propagate worker exceptions when joined. A running thread cannot be forcibly stopped by `cancel_task`.
+
+Example:
+
+```chef
+def square(value)
+    return value * value
+endef
+
+let jobs = []
+for value in range(1, 5):
+    jobs.append(thread_spawn(square, value))
+endfor
+
+let results = []
+for job in jobs:
+    results.append(join(job))
+endfor
+print results
+```
+
+This stage exposes real threads, processes, synchronization and message passing. It does not make ordinary synchronous Chef statements magically parallel; work must be explicitly submitted to a pool.

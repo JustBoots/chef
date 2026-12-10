@@ -28,11 +28,17 @@ class Token:
 class Lexer:
     KEYWORDS = {
         "if", "else", "endif",
+        "with", "as", "endasyncwith",
+        "match", "case", "endmatch",
+        "for", "in", "endfor",
         "repeat", "endrepeat",
         "while", "endwhile",
-        "def", "endef",
-        "return", "import",
+        "def", "endef", "async", "await",
+        "class", "endclass",
+        "interface", "endinterface",
+        "return", "yield", "from", "import",
         "throw", "exit",
+        "try", "catch", "finally", "endtry",
         "input", "print",
         "let", "set",
         "go_to",
@@ -49,6 +55,7 @@ class Lexer:
         ">=",
         "//",
         "**",
+        "->",
         "+=",
         "-=",
         "*=",
@@ -62,6 +69,7 @@ class Lexer:
         "<",
         ">",
         "!",
+        "|",
     )
 
     PUNCTUATION = {
@@ -75,6 +83,7 @@ class Lexer:
         ".": "DOT",
         ":": "COLON",
         ";": "SEMICOLON",
+        "@": "AT",
     }
 
     def __init__(self, source: str, filename: str | None = None):

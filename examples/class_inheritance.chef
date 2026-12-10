@@ -1,0 +1,38 @@
+class Creature
+    def describe(self)
+        return "a creature"
+    endef
+endclass
+
+class Flying
+    def fly(self)
+        return "I can fly"
+    endef
+endclass
+
+class Swimming
+    def swim(self)
+        return "I can swim"
+    endef
+endclass
+
+class Dragon() : Creature, Flying
+    def describe(self)
+        return "a dragon"
+    endef
+endclass
+
+class Duck() : Creature, Flying, Swimming
+endclass
+
+dragon = Dragon()
+duck = Duck()
+
+print dragon.describe()
+print dragon.fly()
+print duck.describe()
+print duck.fly()
+print duck.swim()
+print isinstance(duck, Creature)
+print isinstance(duck, Flying)
+print isinstance(duck, Swimming)

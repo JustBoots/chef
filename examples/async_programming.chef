@@ -1,0 +1,12 @@
+async def fetch_value(value)
+ await async_sleep(0.05)
+ return value * 2
+endef
+
+async def main()
+ let first = create_task(fetch_value(10))
+ let second = create_task(fetch_value(20))
+ let results = await gather(first, second)
+ print results
+ return results
+endef
