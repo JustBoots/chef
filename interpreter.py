@@ -1,6 +1,14 @@
 
 import ast
 import asyncio
+import base64
+import difflib
+import hashlib
+import json
+import math
+import socket
+import ssl
+import urllib.request
 import contextvars
 import collections
 import datetime
@@ -353,9 +361,296 @@ class ChefInterpreter:
             "file_head": self.file_head,
             "file_tail": self.file_tail,
             "file_count": self.file_count,
+            "file_delete": self.file_delete,
+            "file_mkdir": self.file_mkdir,
+            "file_list": self.file_list,
+            "file_info": self.file_info,
+            "file_hash": self.file_hash,
+            "file_grep": self.file_grep,
+            "file_append": self.file_append,
+            "file_write": self.file_write,
+            "file_read": self.file_read,
+            "file_compare": self.file_compare,
+            "file_size": self.file_size,
+            "file_permissions": self.file_permissions,
+            "file_hexdump": self.file_hexdump,
+            "file_strings": self.file_strings,
+            "file_entropy": self.file_entropy,
+            "file_replace": self.file_replace,
+            "data_base64": self.data_base64,
+            "data_json": self.data_json,
+            "net_dns": self.net_dns,
+            "net_portcheck": self.net_portcheck,
+            "net_tls": self.net_tls,
+            "net_httphead": self.net_httphead,
         }
 
         return functions.get(name)
+
+    def file_delete(self, filename, recursive=False):
+        path = self.resolve_path(filename)
+        if not path.exists():
+            raise ChefError(f"Path does not exist: {path}")
+        if path.is_dir():
+            if recursive:
+                shutil.rmtree(path)
+            else:
+                path.rmdir()
+        else:
+            path.unlink()
+        self.emit(f"Removed: {path}")
+        return True
+
+    def file_mkdir(self, directory, parents=True):
+        path = self.resolve_path(directory)
+        path.mkdir(parents=bool(parents), exist_ok=True)
+        self.emit(f"Directory ready: {path}")
+        return str(path)
+
+    def file_list(self, directory="."):
+        path = self.resolve_path(directory)
+        if not path.is_dir():
+            raise ChefError(f"Directory does not exist: {path}")
+        entries = sorted(path.iterdir(), key=lambda item: (not item.is_dir(), item.name.casefold()))
+        result = [{"name": item.name, "type": "directory" if item.is_dir() else "file",
+                   "size": item.stat().st_size if item.is_file() else 0} for item in entries]
+        for item in result:
+            suffix = "/" if item["type"] == "directory" else ""
+            self.emit(f'{item["name"]}{suffix}  {item["size"]} bytes')
+        return result
+
+    def file_info(self, filename):
+        path = self.resolve_path(filename)
+        if not path.exists():
+            raise ChefError(f"Path does not exist: {path}")
+        stat = path.stat()
+        result = {"path": str(path), "type": "directory" if path.is_dir() else "file",
+                  "size": stat.st_size, "modified": datetime.datetime.fromtimestamp(stat.st_mtime).isoformat(),
+                  "mode": oct(stat.st_mode), "readable": os.access(path, os.R_OK),
+                  "writable": os.access(path, os.W_OK), "executable": os.access(path, os.X_OK)}
+        for key, value in result.items():
+            self.emit(f"{key}: {value}")
+        return result
+
+    def file_hash(self, filename, algorithm="sha256"):
+        path = self.resolve_path(filename)
+        if not path.is_file():
+            raise ChefError(f"File does not exist: {path}")
+        try:
+            digest = hashlib.new(str(algorithm).lower())
+        except ValueError as error:
+            raise ChefError(f"Unsupported hash algorithm: {algorithm}") from error
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        result = digest.hexdigest()
+        self.emit(f"{digest.name}: {result}  {path}")
+        return result
+
+    def file_grep(self, pattern, filename):
+        path = self.resolve_path(filename)
+        if not path.is_file():
+            raise ChefError(f"File does not exist: {path}")
+        try:
+            regex = re.compile(str(pattern))
+        except re.error as error:
+            raise ChefError(f"Invalid regular expression: {error}") from error
+        matches = []
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if regex.search(line):
+                item = {"line": number, "text": line}
+                matches.append(item)
+                self.emit(f"{number}: {line}")
+        if not matches:
+            self.emit("No matches found.")
+        return matches
+
+    def file_append(self, filename, content):
+        path = self.resolve_path(filename)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8", newline="") as stream:
+            stream.write(str(content))
+        self.emit(f"Appended to: {path}")
+        return str(path)
+
+    def file_write(self, filename, content):
+        path = self.resolve_path(filename)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(str(content), encoding="utf-8")
+        self.emit(f"Wrote: {path}")
+        return str(path)
+
+    def file_read(self, filename):
+        path = self.resolve_path(filename)
+        if not path.is_file():
+            raise ChefError(f"File does not exist: {path}")
+        content = path.read_text(encoding="utf-8")
+        self.emit(content.rstrip("\\n"))
+        return content
+
+    def file_compare(self, first, second):
+        left = self.resolve_path(first)
+        right = self.resolve_path(second)
+        if not left.is_file() or not right.is_file():
+            raise ChefError("Both comparison paths must be files.")
+        a = left.read_text(encoding="utf-8").splitlines()
+        b = right.read_text(encoding="utf-8").splitlines()
+        diff = list(difflib.unified_diff(a, b, fromfile=str(left), tofile=str(right), lineterm=""))
+        for line in diff:
+            self.emit(line)
+        if not diff:
+            self.emit("Files are identical.")
+        return diff
+
+    def file_size(self, filename):
+        path = self.resolve_path(filename)
+        if not path.exists():
+            raise ChefError(f"Path does not exist: {path}")
+        size = path.stat().st_size
+        self.emit(f"{size} bytes ({size / 1024:.2f} KiB)")
+        return size
+
+    def file_permissions(self, filename):
+        path = self.resolve_path(filename)
+        if not path.exists():
+            raise ChefError(f"Path does not exist: {path}")
+        mode = path.stat().st_mode
+        result = {"mode": oct(mode), "readable": os.access(path, os.R_OK),
+                  "writable": os.access(path, os.W_OK), "executable": os.access(path, os.X_OK)}
+        for key, value in result.items():
+            self.emit(f"{key}: {value}")
+        return result
+
+    def file_hexdump(self, filename, limit=256):
+        path = self.resolve_path(filename)
+        if not path.is_file():
+            raise ChefError(f"File does not exist: {path}")
+        limit = int(limit)
+        if not 1 <= limit <= 65536:
+            raise ChefError("Byte limit must be between 1 and 65536.")
+        data = path.read_bytes()[:limit]
+        lines = []
+        for offset in range(0, len(data), 16):
+            chunk = data[offset:offset + 16]
+            line = f"{offset:08x}  {' '.join(f'{byte:02x}' for byte in chunk):47}  {''.join(chr(byte) if 32 <= byte < 127 else '.' for byte in chunk)}"
+            lines.append(line)
+            self.emit(line)
+        return lines
+
+    def file_strings(self, filename, minimum=4):
+        path = self.resolve_path(filename)
+        if not path.is_file():
+            raise ChefError(f"File does not exist: {path}")
+        minimum = int(minimum)
+        if not 1 <= minimum <= 256:
+            raise ChefError("Minimum string length must be between 1 and 256.")
+        data = path.read_bytes()
+        matches = [match.decode("ascii", "replace") for match in re.findall(rb"[ -~]{" + str(minimum).encode() + rb",}", data)]
+        for match in matches:
+            self.emit(match)
+        return matches
+
+    def file_entropy(self, filename):
+        path = self.resolve_path(filename)
+        if not path.is_file():
+            raise ChefError(f"File does not exist: {path}")
+        data = path.read_bytes()
+        if not data:
+            entropy = 0.0
+        else:
+            entropy = -sum((count / len(data)) * math.log2(count / len(data)) for count in __import__("collections").Counter(data).values())
+        self.emit(f"Shannon entropy: {entropy:.4f} bits/byte")
+        return entropy
+
+    def file_replace(self, filename, old, new):
+        path = self.resolve_path(filename)
+        if not path.is_file():
+            raise ChefError(f"File does not exist: {path}")
+        content = path.read_text(encoding="utf-8")
+        count = content.count(str(old))
+        path.write_text(content.replace(str(old), str(new)), encoding="utf-8")
+        self.emit(f"Replaced {count} occurrence(s) in {path}")
+        return count
+
+    def data_base64(self, mode, value):
+        mode = str(mode).lower()
+        if mode == "encode":
+            result = base64.b64encode(str(value).encode("utf-8")).decode("ascii")
+        elif mode == "decode":
+            try:
+                result = base64.b64decode(str(value), validate=True).decode("utf-8")
+            except Exception as error:
+                raise ChefError(f"Invalid Base64 or decoded data is not UTF-8: {error}") from error
+        else:
+            raise ChefError("Mode must be 'encode' or 'decode'.")
+        self.emit(result)
+        return result
+
+    def data_json(self, filename):
+        path = self.resolve_path(filename)
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            raise ChefError(f"Could not parse JSON: {error}") from error
+        result = json.dumps(value, indent=2, ensure_ascii=False)
+        self.emit(result)
+        return result
+
+    def net_dns(self, hostname):
+        try:
+            addresses = sorted({item[4][0] for item in socket.getaddrinfo(str(hostname), None)})
+        except socket.gaierror as error:
+            raise ChefError(f"DNS lookup failed: {error}") from error
+        for address in addresses:
+            self.emit(address)
+        return addresses
+
+    def net_portcheck(self, hostname, port, timeout=3):
+        port = int(port)
+        timeout = float(timeout)
+        if not 1 <= port <= 65535 or not 0.1 <= timeout <= 10:
+            raise ChefError("Port must be 1-65535 and timeout 0.1-10 seconds.")
+        try:
+            with socket.create_connection((str(hostname), port), timeout=timeout):
+                result = True
+        except OSError as error:
+            result = False
+            self.emit(f"Connection failed: {error}")
+        self.emit(f"{hostname}:{port} is {'reachable' if result else 'not reachable'}")
+        return result
+
+    def net_tls(self, hostname, port=443):
+        hostname = str(hostname)
+        port = int(port)
+        context = ssl.create_default_context()
+        try:
+            with socket.create_connection((hostname, port), timeout=5) as raw:
+                with context.wrap_socket(raw, server_hostname=hostname) as secure:
+                    cert = secure.getpeercert()
+                    result = {"host": hostname, "port": port, "protocol": secure.version(),
+                              "cipher": secure.cipher()[0], "issuer": cert.get("issuer"),
+                              "subject": cert.get("subject"), "expires": cert.get("notAfter")}
+        except OSError as error:
+            raise ChefError(f"TLS inspection failed: {error}") from error
+        for key, value in result.items():
+            self.emit(f"{key}: {value}")
+        return result
+
+    def net_httphead(self, url):
+        from urllib.parse import urlparse
+        parsed = urlparse(str(url))
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise ChefError("URL must be a valid http:// or https:// URL.")
+        request = urllib.request.Request(str(url), method="HEAD", headers={"User-Agent": "ChefTerminal"})
+        try:
+            with urllib.request.urlopen(request, timeout=8) as response:
+                result = {"status": response.status, "headers": dict(response.headers.items())}
+        except Exception as error:
+            raise ChefError(f"HTTP request failed: {error}") from error
+        self.emit(f"HTTP status: {result['status']}")
+        for key, value in result["headers"].items():
+            self.emit(f"{key}: {value}")
+        return result
 
     def file_copy(self, source, destination):
         source = self.resolve_path(source)
