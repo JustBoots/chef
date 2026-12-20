@@ -1,0 +1,11 @@
+# Description: Extracts printable ASCII strings from a file.
+# Version: 1.0
+# Usage: strings <file> [minimum_length]
+
+def strings(path)
+    if argc > 1
+        file_strings(path, int(args[1]))
+    else
+        file_strings(path)
+    endif
+endef
