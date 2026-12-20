@@ -1,0 +1,8 @@
+# Description: Sends an HTTP HEAD request and displays response headers.
+# Version: 1.0
+# Usage: httphead <http_or_https_url>
+# Aliases: headers
+
+def httphead(url)
+    net_httphead(url)
+endef
