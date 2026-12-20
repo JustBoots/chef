@@ -3,7 +3,7 @@
 # Usage: list [directory]
 # Aliases: ll
 
-def list(directory)
+def list(directory=".")
     if argc > 0
         file_list(directory)
     else
