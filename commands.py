@@ -278,6 +278,11 @@ class CommandManager:
         arguments,
         interpreter,
     ):
+        from native_commands import COMMANDS as NATIVE_COMMANDS, run as run_native
+
+        if name in NATIVE_COMMANDS:
+            return run_native(self, name, arguments, interpreter)
+
         builtins = {
             "pwd": self.command_pwd,
             "cd": self.command_cd,
@@ -628,11 +633,15 @@ class CommandManager:
         self.emit(interpreter, "Chef commands:")
         self.emit(
             interpreter,
-            "pwd cd ls dir tree cat mkdir touch rm echo history clear",
+            "pwd cd ls dir tree cat mkdir touch rm cp mv rmdir ln readlink realpath",
         )
+        self.emit(interpreter, "file stat du df findfiles grep head tail wc sort uniq cut tr")
+        self.emit(interpreter, "env printenv whoami hostname uname date uptime ps kill where")
+        self.emit(interpreter, "ipconfig netinfo dns portcheck ports tlsinfo httphead")
+        self.emit(interpreter, "hash verifyhash strings hexdump base64 urlencode urldecode uuid json calc diff")
         self.emit(
             interpreter,
-            "help which commands plugins exit",
+            "echo history clear help which commands plugins exit",
         )
 
         if self.commands:
@@ -673,7 +682,7 @@ class CommandManager:
             "mkdir", "touch", "rm", "echo", "history",
             "clear", "help", "which", "commands", "plugins",
             "exit",
-        ):
+        ) or name in __import__("native_commands").COMMANDS:
             self.emit(
                 interpreter,
                 f"Chef built-in: {name}",
