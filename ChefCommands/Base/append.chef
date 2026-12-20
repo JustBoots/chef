@@ -1,0 +1,7 @@
+# Description: Appends text to a file, creating it when needed.
+# Version: 1.0
+# Usage: append <file> <text...>
+
+def append(path)
+    file_append(path, " ".join(args[1:]))
+endef
