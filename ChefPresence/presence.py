@@ -1,4 +1,4 @@
-import base64,ctypes,json,os,socket,struct,subprocess,threading,uuid
+import base64,ctypes,ctypes.wintypes,json,os,socket,struct,subprocess,threading,uuid
 from pathlib import Path
 class PresenceError(RuntimeError):pass
 def frame(op,p):
@@ -15,14 +15,20 @@ class DiscordIPCClient:
     x=self.s.recv(n-len(out))
     if not x:raise PresenceError("Discord closed the IPC connection.")
    else:
-    k=ctypes.WinDLL("kernel32",use_last_error=True);buf=ctypes.create_string_buffer(n-len(out));got=ctypes.wintypes.DWORD()
+    k=ctypes.WinDLL("kernel32",use_last_error=True)
+    k.ReadFile.argtypes=[ctypes.wintypes.HANDLE,ctypes.c_void_p,ctypes.wintypes.DWORD,ctypes.POINTER(ctypes.wintypes.DWORD),ctypes.c_void_p]
+    k.ReadFile.restype=ctypes.wintypes.BOOL
+    buf=ctypes.create_string_buffer(n-len(out));got=ctypes.wintypes.DWORD()
     if not k.ReadFile(self.h,buf,len(buf),ctypes.byref(got),None) or not got.value:raise PresenceError("Discord IPC read failed.")
     x=buf.raw[:got.value]
    out+=x
   return out
  def write(self,b):
   if self.s:self.s.sendall(b);return
-  k=ctypes.WinDLL("kernel32",use_last_error=True);buf=ctypes.create_string_buffer(b);got=ctypes.wintypes.DWORD()
+  k=ctypes.WinDLL("kernel32",use_last_error=True)
+  k.WriteFile.argtypes=[ctypes.wintypes.HANDLE,ctypes.c_void_p,ctypes.wintypes.DWORD,ctypes.POINTER(ctypes.wintypes.DWORD),ctypes.c_void_p]
+  k.WriteFile.restype=ctypes.wintypes.BOOL
+  buf=ctypes.create_string_buffer(b);got=ctypes.wintypes.DWORD()
   if not k.WriteFile(self.h,buf,len(b),ctypes.byref(got),None) or got.value!=len(b):raise PresenceError("Discord IPC write failed.")
  def connect(self,app):
   app=str(app).strip()
@@ -31,7 +37,10 @@ class DiscordIPCClient:
    if self.connected and self.app==app:return
    self.close()
    if os.name=="nt":
-    k=ctypes.WinDLL("kernel32",use_last_error=True);k.CreateFileW.restype=ctypes.wintypes.HANDLE;bad=ctypes.wintypes.HANDLE(-1).value
+    k=ctypes.WinDLL("kernel32",use_last_error=True)
+    k.CreateFileW.argtypes=[ctypes.wintypes.LPCWSTR,ctypes.wintypes.DWORD,ctypes.wintypes.DWORD,ctypes.c_void_p,ctypes.wintypes.DWORD,ctypes.wintypes.DWORD,ctypes.wintypes.HANDLE]
+    k.CreateFileW.restype=ctypes.wintypes.HANDLE
+    bad=ctypes.wintypes.HANDLE(-1).value
     for i in range(10):
      h=k.CreateFileW(rf"\\?\pipe\discord-ipc-{i}",0xC0000000,0,None,3,0,None)
      if h!=bad:self.h=h;break
