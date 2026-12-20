@@ -1,0 +1,8 @@
+# Description: Reports file access permissions for the current user.
+# Version: 1.0
+# Usage: permissions <path>
+# Aliases: perms
+
+def permissions(path)
+    file_permissions(path)
+endef
