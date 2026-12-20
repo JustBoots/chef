@@ -34,8 +34,11 @@ class PluginTests(unittest.TestCase):
         path.write_text(source, encoding="utf-8")
         return path
 
-    def execute(self, source):
-        return self.interpreter.execute_source(source)
+    def execute(self, source, filename=None):
+        return self.interpreter.execute_source(
+            source,
+            str(filename) if filename else None,
+        )
 
     def test_import_plugin(self):
         self.create_plugin(
@@ -128,6 +131,55 @@ class PluginTests(unittest.TestCase):
 
         with self.assertRaises(ChefError):
             self.execute('print math_tools.missing()')
+
+    def test_plugin_can_be_loaded_next_to_executing_script(self):
+        script_directory = self.directory / "separate_project" / "scripts"
+        plugin_directory = script_directory / "ChefPlugins"
+        plugin_directory.mkdir(parents=True)
+
+        (plugin_directory / "local_tools.py").write_text(
+            "def triple(value):\\n"
+            "    return value * 3\\n",
+            encoding="utf-8",
+        )
+
+        script = script_directory / "main.chef"
+        script.write_text("", encoding="utf-8")
+
+        self.execute(
+            'import plugin "local_tools"\\n'
+            'print local_tools.triple(7)',
+            script,
+        )
+
+        self.assertEqual(self.output, ["21"])
+
+    def test_script_local_plugin_can_import_sibling_module(self):
+        script_directory = self.directory / "separate_project" / "scripts"
+        plugin_directory = script_directory / "ChefPlugins"
+        plugin_directory.mkdir(parents=True)
+
+        (plugin_directory / "helper.py").write_text(
+            "VALUE = 42\\n",
+            encoding="utf-8",
+        )
+        (plugin_directory / "local_tools.py").write_text(
+            "from helper import VALUE\\n"
+            "def get_value():\\n"
+            "    return VALUE\\n",
+            encoding="utf-8",
+        )
+
+        script = script_directory / "main.chef"
+        script.write_text("", encoding="utf-8")
+
+        self.execute(
+            'import plugin "local_tools"\\n'
+            'print local_tools.get_value()',
+            script,
+        )
+
+        self.assertEqual(self.output, ["42"])
 
     def test_plugin_manager_unload(self):
         self.create_plugin(
