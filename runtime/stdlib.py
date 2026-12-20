@@ -1,6 +1,11 @@
 """Safe, interpreter-aware standard library modules for Chef."""
 
 import os as _os
+import math as _math
+import random as _random
+import json as _json
+import textwrap as _textwrap
+import collections as _collections
 import platform as _platform
 import shutil as _shutil
 import socket as _socket
@@ -264,7 +269,166 @@ def build_standard_modules(interpreter):
         "url_parts": net_url_parts,
     })
 
+
+    math_module = ChefModule("math", {
+        "pi": _math.pi,
+        "e": _math.e,
+        "tau": _math.tau,
+        "inf": _math.inf,
+        "nan": _math.nan,
+        "abs": abs,
+        "ceil": _math.ceil,
+        "floor": _math.floor,
+        "trunc": _math.trunc,
+        "sqrt": _math.sqrt,
+        "cbrt": getattr(_math, "cbrt", lambda value: float(value) ** (1 / 3)),
+        "pow": _math.pow,
+        "exp": _math.exp,
+        "log": _math.log,
+        "log10": _math.log10,
+        "log2": _math.log2,
+        "sin": _math.sin,
+        "cos": _math.cos,
+        "tan": _math.tan,
+        "asin": _math.asin,
+        "acos": _math.acos,
+        "atan": _math.atan,
+        "atan2": _math.atan2,
+        "degrees": _math.degrees,
+        "radians": _math.radians,
+        "factorial": _math.factorial,
+        "gcd": _math.gcd,
+        "lcm": _math.lcm,
+        "is_finite": _math.isfinite,
+        "is_nan": _math.isnan,
+        "clamp": lambda value, low, high: max(low, min(value, high)),
+        "lerp": lambda start, end, amount: start + (end - start) * amount,
+        "map_range": lambda value, in_min, in_max, out_min, out_max: out_min if in_max == in_min else out_min + ((value - in_min) / (in_max - in_min)) * (out_max - out_min),
+        "distance": lambda x1, y1, x2, y2: _math.hypot(x2 - x1, y2 - y1),
+        "average": lambda values: _math.fsum(values) / len(values) if len(values) else 0,
+        "median": _collections.median,
+    })
+
+    strings_module = ChefModule("strings", {
+        "lower": lambda value: str(value).lower(),
+        "upper": lambda value: str(value).upper(),
+        "title": lambda value: str(value).title(),
+        "capitalize": lambda value: str(value).capitalize(),
+        "casefold": lambda value: str(value).casefold(),
+        "trim": lambda value, chars=None: str(value).strip(chars),
+        "ltrim": lambda value, chars=None: str(value).lstrip(chars),
+        "rtrim": lambda value, chars=None: str(value).rstrip(chars),
+        "split": lambda value, separator=None, maxsplit=-1: str(value).split(separator, maxsplit),
+        "rsplit": lambda value, separator=None, maxsplit=-1: str(value).rsplit(separator, maxsplit),
+        "join": lambda separator, values: str(separator).join(str(item) for item in values),
+        "replace": lambda value, old, new, count=-1: str(value).replace(str(old), str(new), int(count)),
+        "starts_with": lambda value, prefix: str(value).startswith(str(prefix)),
+        "ends_with": lambda value, suffix: str(value).endswith(str(suffix)),
+        "contains": lambda value, part: str(part) in str(value),
+        "count": lambda value, part: str(value).count(str(part)),
+        "find": lambda value, part: str(value).find(str(part)),
+        "rfind": lambda value, part: str(value).rfind(str(part)),
+        "is_alpha": lambda value: str(value).isalpha(),
+        "is_digit": lambda value: str(value).isdigit(),
+        "is_numeric": lambda value: str(value).isnumeric(),
+        "is_alnum": lambda value: str(value).isalnum(),
+        "is_space": lambda value: str(value).isspace(),
+        "pad_left": lambda value, width, fill=" ": str(value).rjust(int(width), str(fill)[:1] or " "),
+        "pad_right": lambda value, width, fill=" ": str(value).ljust(int(width), str(fill)[:1] or " "),
+        "center": lambda value, width, fill=" ": str(value).center(int(width), str(fill)[:1] or " "),
+        "repeat": lambda value, count: str(value) * max(0, min(int(count), 1000000)),
+        "reverse": lambda value: str(value)[::-1],
+        "lines": lambda value: str(value).splitlines(),
+        "word_count": lambda value: len(str(value).split()),
+        "truncate": lambda value, length, suffix="...": str(value) if len(str(value)) <= int(length) else str(value)[:max(0, int(length) - len(str(suffix)))] + str(suffix),
+        "wrap": lambda value, width=80: _textwrap.fill(str(value), width=max(1, min(int(width), 10000))),
+    })
+
+    def collections_unique(values):
+        result = []
+        for value in values:
+            if value not in result:
+                result.append(value)
+        return result
+
+    def collections_flatten(values, depth=1):
+        result = []
+        for value in values:
+            if isinstance(value, (list, tuple)) and depth > 0:
+                result.extend(collections_flatten(value, depth - 1))
+            else:
+                result.append(value)
+        return result
+
+    def collections_chunk(values, size):
+        size = int(size)
+        if size <= 0:
+            raise ValueError("Chunk size must be greater than zero.")
+        values = list(values)
+        return [values[index:index + size] for index in range(0, len(values), size)]
+
+    def collections_group_by(values, key):
+        grouped = {}
+        for value in values:
+            group = key(value) if callable(key) else (value.get(key) if isinstance(value, dict) else getattr(value, str(key)))
+            grouped.setdefault(group, []).append(value)
+        return grouped
+
+    collections_module = ChefModule("collections", {
+        "unique": collections_unique,
+        "flatten": collections_flatten,
+        "chunk": collections_chunk,
+        "group_by": collections_group_by,
+        "count": lambda values, target: sum(1 for value in values if value == target),
+        "frequencies": lambda values: dict(_collections.Counter(values)),
+        "first": lambda values, default=None: next(iter(values), default),
+        "last": lambda values, default=None: next(reversed(values), default) if hasattr(values, "__reversed__") else (list(values)[-1] if values else default),
+        "take": lambda values, count: list(values)[:max(0, int(count))],
+        "drop": lambda values, count: list(values)[max(0, int(count)):],
+        "partition": lambda values, predicate: ([value for value in values if predicate(value)], [value for value in values if not predicate(value)]),
+        "sum": sum,
+        "min": min,
+        "max": max,
+        "sorted": sorted,
+        "reversed": lambda values: list(reversed(values)),
+        "enumerate": lambda values, start=0: list(enumerate(values, int(start))),
+        "zip": lambda *values: list(zip(*values)),
+    })
+
+    def json_read(path, encoding="utf-8"):
+        return _json.loads(resolve(path).read_text(encoding=encoding))
+
+    def json_write(path, value, indent=2, encoding="utf-8", sort_keys=False):
+        target = resolve(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(_json.dumps(value, ensure_ascii=False, indent=indent, sort_keys=bool(sort_keys)), encoding=encoding)
+        return str(target)
+
+    json_module = ChefModule("json", {
+        "parse": _json.loads,
+        "stringify": lambda value, indent=None, sort_keys=False: _json.dumps(value, ensure_ascii=False, indent=indent, sort_keys=bool(sort_keys)),
+        "read": json_read,
+        "write": json_write,
+    })
+
+    random_module = ChefModule("random", {
+        "seed": _random.seed,
+        "random": _random.random,
+        "uniform": _random.uniform,
+        "integer": _random.randint,
+        "range": _random.randrange,
+        "choice": _random.choice,
+        "sample": _random.sample,
+        "shuffle": lambda values: _random.sample(list(values), k=len(values)),
+        "chance": lambda probability: _random.random() < max(0.0, min(1.0, float(probability))),
+    })
+
     return {
+        "math": math_module,
+        "strings": strings_module,
+        "collections": collections_module,
+        "json": json_module,
+        "random": random_module,
         "fs": fs,
         "process": process,
         "env": env,
