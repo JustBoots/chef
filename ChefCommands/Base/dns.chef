@@ -1,0 +1,8 @@
+# Description: Resolves a hostname using the system DNS resolver.
+# Version: 1.0
+# Usage: dns <hostname>
+# Aliases: nslookup
+
+def dns(hostname)
+    net_dns(hostname)
+endef
