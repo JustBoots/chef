@@ -2194,8 +2194,6 @@ class ChefInterpreter:
             return self.load_plugin(target)
 
         target = str(target).strip()
-        module_name = target.replace("\\\\", "/").replace(".", "/") if "/" not in target else target
-        module_name = module_name.strip("/")
         alias = node.alias
 
         # Standard modules can also be imported under an explicit alias.
@@ -2205,7 +2203,10 @@ class ChefInterpreter:
             return module
 
         parent = Path(self.current_filename).parent if self.current_filename else Path(self.current_directory)
-        raw_path = Path(target).expanduser()
+        module_target = target
+        if "/" not in target and "\\\\" not in target and not target.lower().endswith(".chef"):
+            module_target = target.replace(".", "/")
+        raw_path = Path(module_target).expanduser()
         if raw_path.is_absolute():
             base = raw_path
         else:
