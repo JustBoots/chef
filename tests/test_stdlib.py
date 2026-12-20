@@ -112,6 +112,14 @@ class StandardLibraryTests(unittest.TestCase):
         )
         self.assertEqual(self.output, ["[1, 2, 3]", "[[1, 2], [3, 4], [5]]", "{a: 2, b: 1}"])
 
+    def test_collections_median(self):
+        self.execute(
+            'import collections\\n'
+            'print collections.median([1, 3, 2])\\n'
+            'print collections.median([1, 2, 3, 4])'
+        )
+        self.assertEqual(self.output, ["2", "2.5"])
+
     def test_json_module_round_trip(self):
         self.execute(
             'import json\n'
