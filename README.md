@@ -83,7 +83,39 @@ Relative filesystem paths are resolved from the executing script's directory. Us
 
 ## Imports and project layout
 
-Chef scripts resolve relative `.chef` imports from the directory containing the importing script. Python plugins are searched relative to the executing script, its `ChefPlugins` folder, and the configured project plugin directory. A plugin can import helper Python modules located beside it.
+Chef scripts resolve relative `.chef` imports from the directory containing the importing script.
+
+Legacy imports remain available and copy module values/functions into the current scope:
+
+```chef
+import "helpers"
+```
+
+Use an alias to import a module into an isolated namespace. Only public names (those not beginning with `_`) are exposed:
+
+```chef
+import "helpers" as helpers
+print helpers.format_name("Chef")
+```
+
+Packages use a directory with an `__init__.chef` file. Dotted names resolve to package submodules:
+
+```text
+project/
+  main.chef
+  helpers/
+    __init__.chef
+    strings.chef
+```
+
+```chef
+import "helpers" as helpers
+import "helpers.strings" as strings
+```
+
+Aliased modules are cached by resolved file path. Circular imports receive the in-progress module namespace, which is populated as the module finishes executing. This permits mutually-referencing modules when they do not access each other's not-yet-defined exports during initialization.
+
+Python plugins are searched relative to the executing script, its `ChefPlugins` folder, and the configured project plugin directory. A plugin can import helper Python modules located beside it.
 
 ## Running Tests
 
