@@ -1,0 +1,11 @@
+# Description: Displays a bounded hexadecimal view of a file.
+# Version: 1.0
+# Usage: hexdump <file> [byte_limit]
+
+def hexdump(path)
+    if argc > 1
+        file_hexdump(path, int(args[1]))
+    else
+        file_hexdump(path)
+    endif
+endef
