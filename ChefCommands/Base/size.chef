@@ -1,0 +1,7 @@
+# Description: Reports the size of a file or directory entry.
+# Version: 1.0
+# Usage: size <path>
+
+def size(path)
+    file_size(path)
+endef
