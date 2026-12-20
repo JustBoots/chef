@@ -1,0 +1,11 @@
+# Description: Tests TCP connectivity to one specified host and port.
+# Version: 1.0
+# Usage: portcheck <hostname> <port> [timeout_seconds]
+
+def portcheck(hostname, port)
+    if argc > 2
+        net_portcheck(hostname, int(port), float(args[2]))
+    else
+        net_portcheck(hostname, int(port))
+    endif
+endef
