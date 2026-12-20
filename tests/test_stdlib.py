@@ -62,7 +62,7 @@ class StandardLibraryTests(unittest.TestCase):
             'print os.cwd()'
         )
         self.assertEqual(self.output, [str(destination.resolve())])
-        self.assertEqual(self.interpreter.current_directory, destination.resolve())
+        self.assertEqual(self.interpreter.current_directory, self.directory.resolve())
 
     def test_import_time(self):
         self.execute(
