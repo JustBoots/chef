@@ -2308,10 +2308,27 @@ class ChefInterpreter:
 
     def load_plugin(self, name):
         try:
-            module = self.plugin_manager.load(name)
+            script_directory = (
+                Path(self.current_filename).resolve().parent
+                if self.current_filename
+                else Path(self.current_directory).resolve()
+            )
 
+            search_paths = [
+                script_directory,
+                script_directory / "ChefPlugins",
+                self.base_directory / "ChefPlugins",
+                self.plugin_directory,
+            ]
+
+            module = self.plugin_manager.load(
+                str(name),
+                search_paths=search_paths,
+            )
+
+            plugin_name = Path(str(name)).stem
             self.environment.define_plugin(
-                name,
+                plugin_name,
                 module,
             )
 
