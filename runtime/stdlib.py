@@ -5,6 +5,8 @@ import math as _math
 import random as _random
 import json as _json
 import textwrap as _textwrap
+import csv as _csv
+import io as _io
 import collections as _collections
 import platform as _platform
 import shutil as _shutil
@@ -423,7 +425,67 @@ def build_standard_modules(interpreter):
         "chance": lambda probability: _random.random() < max(0.0, min(1.0, float(probability))),
     })
 
+
+    def csv_parse(text, headers=True, delimiter=","):
+        stream = _io.StringIO(str(text), newline="")
+        if headers:
+            return list(_csv.DictReader(stream, delimiter=str(delimiter)))
+        return [list(row) for row in _csv.reader(stream, delimiter=str(delimiter))]
+
+    def csv_stringify(rows, headers=None, delimiter=","):
+        rows = list(rows)
+        stream = _io.StringIO(newline="")
+        if rows and isinstance(rows[0], dict):
+            fieldnames = list(headers) if headers is not None else list(rows[0].keys())
+            writer = _csv.DictWriter(stream, fieldnames=fieldnames, delimiter=str(delimiter))
+            writer.writeheader()
+            writer.writerows(rows)
+        else:
+            writer = _csv.writer(stream, delimiter=str(delimiter))
+            writer.writerows(rows)
+        return stream.getvalue()
+
+    def csv_read(path, headers=True, delimiter=",", encoding="utf-8"):
+        with resolve(path).open("r", encoding=encoding, newline="") as stream:
+            if headers:
+                return list(_csv.DictReader(stream, delimiter=str(delimiter)))
+            return [list(row) for row in _csv.reader(stream, delimiter=str(delimiter))]
+
+    def csv_write(path, rows, headers=None, delimiter=",", encoding="utf-8"):
+        target = resolve(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        text = csv_stringify(rows, headers=headers, delimiter=delimiter)
+        target.write_text(text, encoding=encoding, newline="")
+        return str(target)
+
+    csv_module = ChefModule("csv", {
+        "parse": csv_parse,
+        "stringify": csv_stringify,
+        "read": csv_read,
+        "write": csv_write,
+    })
+
+    def path_parts(value):
+        return _Path(str(value)).parts
+
+    path_module = ChefModule("path", {
+        "join": lambda *parts: str(_Path(*[str(part) for part in parts])),
+        "absolute": lambda value: str(resolve(value)),
+        "name": lambda value: _Path(str(value)).name,
+        "stem": lambda value: _Path(str(value)).stem,
+        "suffix": lambda value: _Path(str(value)).suffix,
+        "parent": lambda value: str(_Path(str(value)).parent),
+        "parts": path_parts,
+        "exists": lambda value: resolve(value).exists(),
+        "is_file": lambda value: resolve(value).is_file(),
+        "is_dir": lambda value: resolve(value).is_dir(),
+        "with_suffix": lambda value, suffix: str(_Path(str(value)).with_suffix(str(suffix))),
+        "relative_to": lambda value, base: str(resolve(value).relative_to(resolve(base))),
+    })
+
     return {
+        "csv": csv_module,
+        "path": path_module,
         "math": math_module,
         "strings": strings_module,
         "collections": collections_module,
