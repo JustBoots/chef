@@ -138,8 +138,8 @@ class PluginTests(unittest.TestCase):
         plugin_directory.mkdir(parents=True)
 
         (plugin_directory / "local_tools.py").write_text(
-            "def triple(value):\\n"
-            "    return value * 3\\n",
+            "def triple(value):\n"
+            "    return value * 3\n",
             encoding="utf-8",
         )
 
@@ -147,7 +147,7 @@ class PluginTests(unittest.TestCase):
         script.write_text("", encoding="utf-8")
 
         self.execute(
-            'import plugin "local_tools"\\n'
+            'import plugin "local_tools"\n'
             'print local_tools.triple(7)',
             script,
         )
@@ -160,13 +160,13 @@ class PluginTests(unittest.TestCase):
         plugin_directory.mkdir(parents=True)
 
         (plugin_directory / "helper.py").write_text(
-            "VALUE = 42\\n",
+            "VALUE = 42\n",
             encoding="utf-8",
         )
         (plugin_directory / "local_tools.py").write_text(
-            "from helper import VALUE\\n"
-            "def get_value():\\n"
-            "    return VALUE\\n",
+            "from helper import VALUE\n"
+            "def get_value():\n"
+            "    return VALUE\n",
             encoding="utf-8",
         )
 
@@ -174,7 +174,7 @@ class PluginTests(unittest.TestCase):
         script.write_text("", encoding="utf-8")
 
         self.execute(
-            'import plugin "local_tools"\\n'
+            'import plugin "local_tools"\n'
             'print local_tools.get_value()',
             script,
         )
