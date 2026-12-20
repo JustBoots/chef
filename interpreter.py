@@ -2196,12 +2196,6 @@ class ChefInterpreter:
         target = str(target).strip()
         alias = node.alias
 
-        # Standard modules can also be imported under an explicit alias.
-        if target in self.standard_modules:
-            module = self.standard_modules[target]
-            self.environment.assign(alias or target, module)
-            return module
-
         parent = Path(self.current_filename).parent if self.current_filename else Path(self.current_directory)
         module_target = target
         if "/" not in target and "\\\\" not in target and not target.lower().endswith(".chef"):
@@ -2223,6 +2217,10 @@ class ChefInterpreter:
         # Namespaced imports are opt-in to preserve the historical flat-import behaviour.
         namespaced = alias is not None
         if path is None:
+            if target in self.standard_modules:
+                module = self.standard_modules[target]
+                self.environment.assign(alias or target, module)
+                return module
             if not namespaced:
                 raise ChefError(
                     f"Imported file does not exist: {base}.",
