@@ -90,6 +90,7 @@ class Return(Node):
 class Import(Node):
     target: str = ""
     is_plugin: bool = False
+    alias: str | None = None
 
 
 @dataclass
