@@ -50,6 +50,7 @@ from runtime.concurrency import (
     join as join_task, process_spawn, thread_spawn,
 )
 from runtime.generics import type_namespace, matches_type, describe_type, GenericClassAlias
+from runtime.stdlib import ChefModule, build_standard_modules
 
 
 def _stop_iteration():
@@ -285,6 +286,8 @@ class ChefInterpreter:
         self.plugin_manager = PluginManager(
             self.plugin_directory
         )
+
+        self.standard_modules = build_standard_modules(self)
 
         self.current_directory = self.base_directory
         self.current_filename = None
@@ -2231,6 +2234,12 @@ class ChefInterpreter:
             )
 
         if not path.is_file():
+            module_name = str(target).strip()
+            if module_name in self.standard_modules and module_name.isidentifier():
+                module = self.standard_modules[module_name]
+                previous_environment.assign(module_name, module)
+                return module
+
             raise ChefError(
                 f"Imported file does not exist: {path}.",
                 self.current_filename,
@@ -2709,7 +2718,8 @@ class ChefInterpreter:
                 raise ChefError(f"Class attribute '{node.attr}' does not exist.")
 
             safe_runtime_attribute = (
-                isinstance(value, enum.Enum)
+                isinstance(value, ChefModule)
+                or isinstance(value, enum.Enum)
                 or isinstance(value, (Option, Result))
                 or hasattr(type(value), "_fields")
                 or isinstance(value, StructBase)
