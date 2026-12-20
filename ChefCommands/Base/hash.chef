@@ -1,0 +1,12 @@
+# Description: Calculates a cryptographic digest for a file.
+# Version: 1.0
+# Usage: hash <file> [algorithm]
+# Aliases: sha256
+
+def hash(path)
+    if argc > 1
+        file_hash(path, args[1])
+    else
+        file_hash(path)
+    endif
+endef
