@@ -294,6 +294,7 @@ class ChefInterpreter:
 
         self.import_stack = []
         self.import_cache = {}
+        self.chef_module_cache = {}
 
         self.function_depth = 0
         self.loop_depth = 0
@@ -2183,12 +2184,7 @@ class ChefInterpreter:
     def execute_import(self, node):
         target = node.target
 
-        if (
-            isinstance(target, str)
-            and len(target) >= 2
-            and target[0] in ("'", '"')
-            and target[-1] == target[0]
-        ):
+        if isinstance(target, str) and len(target) >= 2 and target[0] in ("'", '"') and target[-1] == target[0]:
             try:
                 target = ast.literal_eval(target)
             except (ValueError, SyntaxError):
@@ -2197,127 +2193,126 @@ class ChefInterpreter:
         if node.is_plugin:
             return self.load_plugin(target)
 
-        path = Path(target)
+        target = str(target).strip()
+        module_name = target.replace("\\\\", "/").replace(".", "/") if "/" not in target else target
+        module_name = module_name.strip("/")
+        alias = node.alias
 
-        if path.suffix.lower() != ".chef":
-            path = path.with_suffix(".chef")
+        # Standard modules can also be imported under an explicit alias.
+        if target in self.standard_modules:
+            module = self.standard_modules[target]
+            self.environment.assign(alias or target, module)
+            return module
 
-        if not path.is_absolute():
-            parent = (
-                Path(self.current_filename).parent
-                if self.current_filename
-                else self.current_directory
-            )
+        parent = Path(self.current_filename).parent if self.current_filename else Path(self.current_directory)
+        raw_path = Path(target).expanduser()
+        if raw_path.is_absolute():
+            base = raw_path
+        else:
+            base = parent / raw_path
 
-            path = parent / path
+        candidates = []
+        if base.suffix.lower() == ".chef":
+            candidates.append(base)
+        else:
+            candidates.extend((base.with_suffix(".chef"), base / "__init__.chef"))
 
-        path = path.resolve()
+        path = next((candidate.resolve() for candidate in candidates if candidate.is_file()), None)
 
-        if (
-            self.current_filename
-            and Path(self.current_filename).resolve() == path
-        ):
+        # Namespaced imports are opt-in to preserve the historical flat-import behaviour.
+        namespaced = alias is not None
+        if path is None:
+            if not namespaced:
+                raise ChefError(
+                    f"Imported file does not exist: {base}.",
+                    self.current_filename,
+                    node.line,
+                )
             raise ChefError(
-                f"Circular import detected: {path}.",
+                f"Imported module or package does not exist: {base}.",
                 self.current_filename,
                 node.line,
             )
 
-        if path in self.import_stack:
-            raise ChefError(
-                f"Circular import detected: {path}.",
-                self.current_filename,
-                node.line,
-            )
+        if not namespaced:
+            if path in self.import_stack or (self.current_filename and Path(self.current_filename).resolve() == path):
+                raise ChefError(f"Circular import detected: {path}.", self.current_filename, node.line)
+            if len(self.import_stack) >= self.MAX_IMPORT_DEPTH:
+                raise ChefError("Maximum import depth exceeded.", self.current_filename, node.line)
+
+            previous_environment = self.environment
+            if path in self.import_cache:
+                exported_values, exported_functions = self.import_cache[path]
+                for name, value in exported_values.items():
+                    previous_environment.assign(name, value)
+                for name, function in exported_functions.items():
+                    previous_environment.define_function(name, function)
+                return None
+
+            try:
+                source = path.read_text(encoding="utf-8")
+            except OSError as error:
+                raise ChefError(f"Could not read imported file '{path}': {error}.", self.current_filename, node.line) from error
+
+            imported_environment = previous_environment.child(f"import:{path.stem}")
+            previous_filename, previous_directory = self.current_filename, self.current_directory
+            self.environment, self.current_filename, self.current_directory = imported_environment, str(path), path.parent
+            self.import_stack.append(path)
+            try:
+                program = Parser.from_source(source, str(path)).parse()
+                result = self.execute(program)
+                exported_values = imported_environment.local_snapshot()
+                exported_functions = dict(imported_environment.functions)
+                self.import_cache[path] = (exported_values, exported_functions)
+                for name, value in exported_values.items():
+                    previous_environment.assign(name, value)
+                for name, function in exported_functions.items():
+                    previous_environment.define_function(name, function)
+                return result
+            finally:
+                self.import_stack.pop()
+                self.environment, self.current_filename, self.current_directory = previous_environment, previous_filename, previous_directory
+
+        # Namespaced modules execute in their own scope and publish only non-private members.
+        if path in self.chef_module_cache:
+            module, state = self.chef_module_cache[path]
+            self.environment.assign(alias, module)
+            return module
 
         if len(self.import_stack) >= self.MAX_IMPORT_DEPTH:
-            raise ChefError(
-                "Maximum import depth exceeded.",
-                self.current_filename,
-                node.line,
-            )
+            raise ChefError("Maximum import depth exceeded.", self.current_filename, node.line)
 
-        if not path.is_file():
-            module_name = str(target).strip()
-            if module_name in self.standard_modules and module_name.isidentifier():
-                module = self.standard_modules[module_name]
-                self.environment.assign(module_name, module)
-                return module
-
-            raise ChefError(
-                f"Imported file does not exist: {path}.",
-                self.current_filename,
-                node.line,
-            )
-
+        module = ChefModule(path.stem, {})
+        self.chef_module_cache[path] = (module, "loading")
         previous_environment = self.environment
-
-        if path in self.import_cache:
-            exported_values, exported_functions = self.import_cache[path]
-
-            for name, value in exported_values.items():
-                previous_environment.assign(name, value)
-
-            for name, function in exported_functions.items():
-                previous_environment.define_function(name, function)
-
-            return None
-
-        try:
-            source = path.read_text(
-                encoding="utf-8"
-            )
-
-        except OSError as error:
-            raise ChefError(
-                f"Could not read imported file '{path}': {error}.",
-                self.current_filename,
-                node.line,
-            ) from error
-
-        imported_environment = previous_environment.child(
-            f"import:{path.stem}"
-        )
-
-        previous_filename = self.current_filename
-        previous_directory = self.current_directory
-
-        self.environment = imported_environment
-        self.current_filename = str(path)
-        self.current_directory = path.parent
-
+        module_environment = previous_environment.child(f"module:{path.stem}")
+        previous_filename, previous_directory = self.current_filename, self.current_directory
+        self.environment, self.current_filename, self.current_directory = module_environment, str(path), path.parent
         self.import_stack.append(path)
-
         try:
-            program = Parser.from_source(
-                source,
-                str(path),
-            ).parse()
+            source = path.read_text(encoding="utf-8")
+            program = Parser.from_source(source, str(path)).parse()
+            self.execute(program)
 
-            result = self.execute(program)
-
-            exported_values = imported_environment.local_snapshot()
-            exported_functions = dict(imported_environment.functions)
-
-            self.import_cache[path] = (
-                exported_values,
-                exported_functions,
-            )
-
-            for name, value in exported_values.items():
-                previous_environment.assign(name, value)
-
-            for name, function in exported_functions.items():
-                previous_environment.define_function(name, function)
-
-            return result
-
+            exports = {
+                name: value for name, value in module_environment.local_snapshot().items()
+                if not name.startswith("_")
+            }
+            exports.update({
+                name: function for name, function in module_environment.functions.items()
+                if not name.startswith("_")
+            })
+            module._exports.update(exports)
+            self.chef_module_cache[path] = (module, "loaded")
+            self.environment = previous_environment
+            self.environment.assign(alias, module)
+            return module
+        except Exception:
+            self.chef_module_cache.pop(path, None)
+            raise
         finally:
             self.import_stack.pop()
-
-            self.environment = previous_environment
-            self.current_filename = previous_filename
-            self.current_directory = previous_directory
+            self.environment, self.current_filename, self.current_directory = previous_environment, previous_filename, previous_directory
 
     def load_plugin(self, name):
         try:
