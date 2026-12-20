@@ -1,0 +1,11 @@
+# Description: Inspects a server TLS certificate and negotiated protocol.
+# Version: 1.0
+# Usage: tlscheck <hostname> [port]
+
+def tlscheck(hostname)
+    if argc > 1
+        net_tls(hostname, int(args[1]))
+    else
+        net_tls(hostname)
+    endif
+endef
