@@ -84,6 +84,64 @@ class StandardLibraryTests(unittest.TestCase):
         self.execute('import "fs"')
         self.assertEqual(self.interpreter.environment.get("answer"), 123)
 
+
+    def test_math_module(self):
+        self.execute(
+            'import math\n'
+            'print math.clamp(15, 0, 10)\n'
+            'print math.sqrt(81)\n'
+            'print math.lerp(10, 20, 0.5)'
+        )
+        self.assertEqual(self.output, ["10", "9.0", "15.0"])
+
+    def test_strings_module(self):
+        self.execute(
+            'import strings\n'
+            'print strings.upper("chef")\n'
+            'print strings.join("-", ["one", "two", "three"])\n'
+            'print strings.word_count("one two three")'
+        )
+        self.assertEqual(self.output, ["CHEF", "one-two-three", "3"])
+
+    def test_collections_module(self):
+        self.execute(
+            'import collections\n'
+            'print collections.unique([1, 2, 1, 3])\n'
+            'print collections.chunk([1, 2, 3, 4, 5], 2)\n'
+            'print collections.frequencies(["a", "b", "a"])'
+        )
+        self.assertEqual(self.output, ["[1, 2, 3]", "[[1, 2], [3, 4], [5]]", "{a: 2, b: 1}"])
+
+    def test_json_module_round_trip(self):
+        self.execute(
+            'import json\n'
+            'data = json.parse("{\\"name\\": \\"Chef\\", \\"version\\": 2}")\n'
+            'print data.name\n'
+            'print json.stringify(data)'
+        )
+        self.assertEqual(self.output[0], "Chef")
+        self.assertIn('"version": 2', self.output[1])
+
+    def test_json_file_helpers(self):
+        self.execute(
+            'import json\n'
+            'json.write("data.json", {"enabled": true, "count": 3})\n'
+            'data = json.read("data.json")\n'
+            'print data.enabled\n'
+            'print data.count'
+        )
+        self.assertEqual(self.output[-2:], ["true", "3"])
+        self.assertTrue((self.directory / "data.json").is_file())
+
+    def test_random_module_seed_and_choice(self):
+        self.execute(
+            'import random\n'
+            'random.seed(123)\n'
+            'print random.integer(4, 4)\n'
+            'print random.chance(0)'
+        )
+        self.assertEqual(self.output, ["4", "false"])
+
     def test_unknown_standard_library_member_is_rejected(self):
         with self.assertRaises(Exception):
             self.execute('import fs\nprint fs.delete_everything()')
