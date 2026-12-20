@@ -1,0 +1,22 @@
+import ui
+
+app = ui.application("Chef GUI Demo")
+window = ui.window(app, "Hello from Chef", 520, 300)
+
+content = ui.column(window, 12)
+heading = ui.label(content, "Hello, Chef!")
+message = ui.label(content, "This window is built from a .chef script.")
+name = ui.text_input(content, "", "Enter your name")
+greet = ui.button(content, "Say hello")
+status = ui.label(content, "Waiting for input...")
+
+def greet_user():
+    value = ui.get_text(name)
+    if value == "":
+        ui.set_text(status, "Type your name first.")
+    else:
+        ui.set_text(status, "Hello, " + value + "!")
+
+ui.on(greet, "click", greet_user)
+ui.show(window)
+ui.run(app)

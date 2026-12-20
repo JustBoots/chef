@@ -504,7 +504,11 @@ def build_standard_modules(interpreter):
         "utf8_decode": lambda values: bytes(int(value) for value in values).decode("utf-8"),
     })
 
+    from runtime.gui import build_ui_module
+    ui_module = build_ui_module(interpreter, ChefModule)
+
     return {
+        "ui": ui_module,
         "encoding": encoding_module,
         "csv": csv_module,
         "path": path_module,
