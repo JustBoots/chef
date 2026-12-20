@@ -452,7 +452,13 @@ class Parser:
                     ">>",
                     "><",
                     ";",
+                    "as",
                 })
+
+                alias = None
+                if self.match("KEYWORD", "as"):
+                    alias_token = self.expect("IDENTIFIER", message="Expected a module alias after 'as'.")
+                    alias = alias_token.value
 
                 if not target.source:
                     self.error(
@@ -464,6 +470,7 @@ class Parser:
                     line=token.line,
                     target=target.source,
                     is_plugin=is_plugin,
+                    alias=alias,
                 )
 
 
