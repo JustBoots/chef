@@ -2198,7 +2198,7 @@ class ChefInterpreter:
 
         parent = Path(self.current_filename).parent if self.current_filename else Path(self.current_directory)
         module_target = target
-        if "/" not in target and "\\\\" not in target and not target.lower().endswith(".chef"):
+if ("/" not in target and "\\" not in target and not target.lower().endswith(".chef")):
             module_target = target.replace(".", "/")
         raw_path = Path(module_target).expanduser()
         if raw_path.is_absolute():
