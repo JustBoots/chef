@@ -167,6 +167,16 @@ class StandardLibraryTests(unittest.TestCase):
         with self.assertRaises(Exception):
             self.execute('import math\nprint math._exports')
 
+    def test_encoding_module(self):
+        self.execute(
+            'import encoding\n'
+            'encoded = encoding.base64_encode("hello")\n'
+            'print encoded\n'
+            'print encoding.base64_decode(encoded)\n'
+            'print encoding.url_decode(encoding.url_encode("hello world"))'
+        )
+        self.assertEqual(self.output, ["aGVsbG8=", "hello", "hello world"])
+
     def test_unknown_standard_library_member_is_rejected(self):
         with self.assertRaises(Exception):
             self.execute('import fs\nprint fs.delete_everything()')
