@@ -45,7 +45,47 @@ Chef supports custom `.chef` commands.
 - `ChefCommands/Custom` contains user-created commands.
 - `ChefPlugins` contains Python extensions.
 
-## Built-in commands\n\nBuilt-in terminal commands are implemented as individual `.chef` scripts in `ChefCommands/Base`. User commands belong in `ChefCommands/Custom`, while optional Python extensions belong in `ChefPlugins`.\n\n## Imports and project layout\n\nChef scripts resolve relative `.chef` imports from the directory containing the importing script. Python plugins are searched relative to the executing script, its `ChefPlugins` folder, and the configured project plugin directory. A plugin can import helper Python modules located beside it.\n\n## Running Tests
+## Built-in commands
+
+Built-in terminal commands are implemented as individual `.chef` scripts in `ChefCommands/Base`. User commands belong in `ChefCommands/Custom`, while optional Python extensions belong in `ChefPlugins`.
+
+## Standard library
+
+Chef provides importable runtime modules:
+
+- `fs` — file and directory operations.
+- `process` — execute programs without implicit shell interpretation.
+- `env` — read and modify environment variables.
+- `os` — platform information, paths and working-directory control.
+- `time` — timestamps, clocks, formatting and delays.
+- `net` — DNS lookups, TCP port checks and URL parsing.
+
+Example:
+
+```chef
+import fs
+import process
+import env
+
+env.set("BUILD_MODE", "release")
+fs.write_text("build.txt", "Build started")
+
+result = process.run("python", ["build.py"])
+
+if result.exit_code == 0
+    print "Build successful!"
+else
+    print result.stderr
+endif
+```
+
+Relative filesystem paths are resolved from the executing script's directory. Use `os.chdir(path)` when a script intentionally needs to change its working directory.
+
+## Imports and project layout
+
+Chef scripts resolve relative `.chef` imports from the directory containing the importing script. Python plugins are searched relative to the executing script, its `ChefPlugins` folder, and the configured project plugin directory. A plugin can import helper Python modules located beside it.
+
+## Running Tests
 
 ```bash
 python -m unittest discover -s tests -v
