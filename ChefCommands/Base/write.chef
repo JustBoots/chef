@@ -1,0 +1,7 @@
+# Description: Replaces a text file with supplied content.
+# Version: 1.0
+# Usage: write <file> <text...>
+
+def write(path)
+    file_write(path, " ".join(args[1:]))
+endef
