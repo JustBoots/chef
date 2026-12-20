@@ -839,6 +839,7 @@ class ChefInterpreter:
 
     def execute_source(self, source, filename=None):
         old_filename = self.current_filename
+        old_directory = self.current_directory
 
         try:
             parser = Parser.from_source(
@@ -848,7 +849,9 @@ class ChefInterpreter:
 
             program = parser.parse()
 
-            self.current_filename = filename
+            self.current_filename = str(Path(filename).resolve()) if filename else None
+            if filename:
+                self.current_directory = Path(filename).expanduser().resolve().parent
 
             return self.execute(program)
 
@@ -866,6 +869,7 @@ class ChefInterpreter:
 
         finally:
             self.current_filename = old_filename
+            self.current_directory = old_directory
 
     def execute(self, program):
         if not isinstance(program, Program):
