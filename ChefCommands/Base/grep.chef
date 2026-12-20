@@ -1,0 +1,7 @@
+# Description: Searches a text file using a regular expression.
+# Version: 1.0
+# Usage: grep <pattern> <file>
+
+def grep(pattern, path)
+    file_grep(pattern, path)
+endef
