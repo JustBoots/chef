@@ -1,0 +1,12 @@
+# Description: Lists files and directories with basic metadata.
+# Version: 1.0
+# Usage: list [directory]
+# Aliases: ll
+
+def list(directory)
+    if argc > 0
+        file_list(directory)
+    else
+        file_list(".")
+    endif
+endef
