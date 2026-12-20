@@ -115,7 +115,7 @@ class StandardLibraryTests(unittest.TestCase):
     def test_json_module_round_trip(self):
         self.execute(
             'import json\n'
-            'data = json.parse("{\\"name\\": \\"Chef\\", \\"version\\": 2}")\n'
+            "data = json.parse('{\"name\": \"Chef\", \"version\": 2}')\n"
             'print data.name\n'
             'print json.stringify(data)'
         )
@@ -162,6 +162,10 @@ class StandardLibraryTests(unittest.TestCase):
             'print path.suffix("folder/example.chef")'
         )
         self.assertEqual(self.output, ["example.chef", "example", ".chef"])
+
+    def test_module_private_storage_is_not_exposed(self):
+        with self.assertRaises(Exception):
+            self.execute('import math\nprint math._exports')
 
     def test_unknown_standard_library_member_is_rejected(self):
         with self.assertRaises(Exception):
