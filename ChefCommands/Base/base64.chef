@@ -1,0 +1,7 @@
+# Description: Encodes or decodes UTF-8 text using Base64.
+# Version: 1.0
+# Usage: base64 <encode|decode> <text>
+
+def base64(mode, value)
+    data_base64(mode, value)
+endef
