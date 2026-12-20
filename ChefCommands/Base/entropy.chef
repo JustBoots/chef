@@ -1,0 +1,7 @@
+# Description: Estimates Shannon byte entropy for a file.
+# Version: 1.0
+# Usage: entropy <file>
+
+def entropy(path)
+    file_entropy(path)
+endef
