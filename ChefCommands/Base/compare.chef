@@ -1,0 +1,8 @@
+# Description: Compares two UTF-8 text files and displays a unified diff.
+# Version: 1.0
+# Usage: compare <file_a> <file_b>
+# Aliases: diff
+
+def compare(first, second)
+    file_compare(first, second)
+endef
