@@ -13,7 +13,7 @@ Chef is a custom programming language and terminal environment written in Python
 - Exception handling
 - Asynchronous programming
 - Concurrency and threading
-- Native Linux-inspired terminal commands for files, text, system inspection and networking\n- Defensive security and forensics utilities (hashing, integrity checks, TLS inspection, hex and strings)\n- Custom commands and optional Python plugins
+- Custom commands and optional Python plugins
 
 ## Installation
 
