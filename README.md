@@ -45,7 +45,7 @@ Chef supports custom `.chef` commands.
 - `ChefCommands/Custom` contains user-created commands.
 - `ChefPlugins` contains Python extensions.
 
-## Native terminal commands\n\nChef includes a growing set of built-in commands implemented in its core runtime. See [Native Command Reference](documentation/native-commands.md) for usage, examples and safety notes. These commands do not require Python plugins or external packages.\n\n## Running Tests
+## Built-in commands\n\nBuilt-in terminal commands are implemented as individual `.chef` scripts in `ChefCommands/Base`. User commands belong in `ChefCommands/Custom`, while optional Python extensions belong in `ChefPlugins`.\n\n## Imports and project layout\n\nChef scripts resolve relative `.chef` imports from the directory containing the importing script. Python plugins are searched relative to the executing script, its `ChefPlugins` folder, and the configured project plugin directory. A plugin can import helper Python modules located beside it.\n\n## Running Tests
 
 ```bash
 python -m unittest discover -s tests -v
