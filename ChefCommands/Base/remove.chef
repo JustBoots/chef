@@ -1,0 +1,7 @@
+# Description: Removes a file or an empty directory.
+# Version: 1.0
+# Usage: remove <path>
+
+def remove(path)
+    file_delete(path)
+endef
