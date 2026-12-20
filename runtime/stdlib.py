@@ -7,6 +7,8 @@ import json as _json
 import textwrap as _textwrap
 import csv as _csv
 import io as _io
+import base64 as _base64
+from urllib.parse import quote as _url_quote, unquote as _url_unquote
 import collections as _collections
 import platform as _platform
 import shutil as _shutil
@@ -490,7 +492,20 @@ def build_standard_modules(interpreter):
         "relative_to": lambda value, base: str(resolve(value).relative_to(resolve(base))),
     })
 
+
+    encoding_module = ChefModule("encoding", {
+        "base64_encode": lambda value: _base64.b64encode(value if isinstance(value, bytes) else str(value).encode("utf-8")).decode("ascii"),
+        "base64_decode": lambda value: _base64.b64decode(str(value), validate=True).decode("utf-8"),
+        "hex_encode": lambda value: (value if isinstance(value, bytes) else str(value).encode("utf-8")).hex(),
+        "hex_decode": lambda value: bytes.fromhex(str(value)).decode("utf-8"),
+        "url_encode": lambda value: _url_quote(str(value), safe=""),
+        "url_decode": lambda value: _url_unquote(str(value)),
+        "utf8_encode": lambda value: list(str(value).encode("utf-8")),
+        "utf8_decode": lambda values: bytes(int(value) for value in values).decode("utf-8"),
+    })
+
     return {
+        "encoding": encoding_module,
         "csv": csv_module,
         "path": path_module,
         "math": math_module,
