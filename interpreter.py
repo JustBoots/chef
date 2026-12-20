@@ -2241,7 +2241,7 @@ class ChefInterpreter:
             module_name = str(target).strip()
             if module_name in self.standard_modules and module_name.isidentifier():
                 module = self.standard_modules[module_name]
-                previous_environment.assign(module_name, module)
+                self.environment.assign(module_name, module)
                 return module
 
             raise ChefError(
