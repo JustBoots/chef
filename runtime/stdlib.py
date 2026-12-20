@@ -27,18 +27,25 @@ class ChefModule:
         self.name = name
         self._exports = dict(exports)
 
+    def __getattribute__(self, name):
+        if name.startswith("_") and name not in ("__class__", "__repr__"):
+            raise AttributeError("Private module internals are not accessible.")
+        return object.__getattribute__(self, name)
+
     def __getattr__(self, name):
-        if name.startswith("_") or name not in self._exports:
+        exports = object.__getattribute__(self, "_exports")
+        if name.startswith("_") or name not in exports:
+            module_name = object.__getattribute__(self, "name")
             raise AttributeError(
-                f"Module '{self.name}' has no exported member '{name}'."
+                f"Module '{module_name}' has no exported member '{name}'."
             )
-        return self._exports[name]
+        return exports[name]
 
     def __dir__(self):
-        return sorted(self._exports)
+        return sorted(object.__getattribute__(self, "_exports"))
 
     def __repr__(self):
-        return f"<ChefModule {self.name}>"
+        return f"<ChefModule {object.__getattribute__(self, 'name')}>"
 
 
 def _path_resolver(interpreter):
