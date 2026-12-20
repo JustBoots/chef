@@ -1,0 +1,5 @@
+# Replace the placeholder with your Discord Application ID.
+import plugin "discord_presence"
+let app_id = "YOUR_DISCORD_APPLICATION_ID"
+discord_presence.set_activity(app_id, "Writing a custom status with Chef.", "Powered by the Chef programming language.")
+print "ChefPresence activity request sent."
