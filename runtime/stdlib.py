@@ -10,6 +10,7 @@ import io as _io
 import base64 as _base64
 from urllib.parse import quote as _url_quote, unquote as _url_unquote
 import collections as _collections
+import statistics as _statistics
 import platform as _platform
 import shutil as _shutil
 import socket as _socket
@@ -317,7 +318,7 @@ def build_standard_modules(interpreter):
         "map_range": lambda value, in_min, in_max, out_min, out_max: out_min if in_max == in_min else out_min + ((value - in_min) / (in_max - in_min)) * (out_max - out_min),
         "distance": lambda x1, y1, x2, y2: _math.hypot(x2 - x1, y2 - y1),
         "average": lambda values: _math.fsum(values) / len(values) if len(values) else 0,
-        "median": _collections.median,
+        "median": _statistics.median,
     })
 
     strings_module = ChefModule("strings", {
