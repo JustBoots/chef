@@ -64,6 +64,8 @@ Chef provides importable runtime modules:
 - `collections` — list helpers, grouping, chunking, flattening and frequency counts.
 - `json` — parse, serialize, and read/write JSON files.
 - `random` — random numbers, choices, sampling, shuffling and probability checks.
+- `csv` — parse, serialize, and read/write CSV data.
+- `path` — portable path joining, inspection and resolution.
 
 Example:
 
