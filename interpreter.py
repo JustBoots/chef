@@ -2301,7 +2301,7 @@ if ("/" not in target and "\\" not in target and not target.lower().endswith(".c
                 name: function for name, function in module_environment.functions.items()
                 if not name.startswith("_")
             })
-            module._exports.update(exports)
+            object.__getattribute__(module, "_exports").update(exports)
             self.chef_module_cache[path] = (module, "loaded")
             self.environment = previous_environment
             self.environment.assign(alias, module)
