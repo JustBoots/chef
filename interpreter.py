@@ -6,6 +6,7 @@ import difflib
 import hashlib
 import json
 import math
+import os
 import socket
 import ssl
 import urllib.request
