@@ -142,6 +142,27 @@ class StandardLibraryTests(unittest.TestCase):
         )
         self.assertEqual(self.output, ["4", "false"])
 
+
+    def test_csv_module_round_trip(self):
+        self.execute(
+            'import csv\n'
+            'rows = [{"name": "Chef", "version": "1"}, {"name": "Tools", "version": "2"}]\n'
+            'csv.write("items.csv", rows)\n'
+            'loaded = csv.read("items.csv")\n'
+            'print loaded[0].name\n'
+            'print loaded[1].version'
+        )
+        self.assertEqual(self.output, ["Chef", "2"])
+
+    def test_path_module(self):
+        self.execute(
+            'import path\n'
+            'print path.name("folder/example.chef")\n'
+            'print path.stem("folder/example.chef")\n'
+            'print path.suffix("folder/example.chef")'
+        )
+        self.assertEqual(self.output, ["example.chef", "example", ".chef"])
+
     def test_unknown_standard_library_member_is_rejected(self):
         with self.assertRaises(Exception):
             self.execute('import fs\nprint fs.delete_everything()')
