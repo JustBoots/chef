@@ -66,6 +66,7 @@ Chef provides importable runtime modules:
 - `random` — random numbers, choices, sampling, shuffling and probability checks.
 - `csv` — parse, serialize, and read/write CSV data.
 - `path` — portable path joining, inspection and resolution.
+- `encoding` — Base64, hexadecimal, UTF-8 and URL encoding/decoding.
 
 Example:
 
