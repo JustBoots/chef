@@ -1,0 +1,8 @@
+# Description: Validates and pretty-prints a JSON file.
+# Version: 1.0
+# Usage: json <file>
+# Aliases: jsonfmt
+
+def json(path)
+    data_json(path)
+endef
