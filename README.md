@@ -59,6 +59,11 @@ Chef provides importable runtime modules:
 - `os` — platform information, paths and working-directory control.
 - `time` — timestamps, clocks, formatting and delays.
 - `net` — DNS lookups, TCP port checks and URL parsing.
+- `math` — mathematical functions, constants, interpolation and range mapping.
+- `strings` — common text transformations, searching, splitting and formatting.
+- `collections` — list helpers, grouping, chunking, flattening and frequency counts.
+- `json` — parse, serialize, and read/write JSON files.
+- `random` — random numbers, choices, sampling, shuffling and probability checks.
 
 Example:
 
@@ -80,6 +85,22 @@ endif
 ```
 
 Relative filesystem paths are resolved from the executing script's directory. Use `os.chdir(path)` when a script intentionally needs to change its working directory.
+
+Example utility code:
+
+```chef
+import math
+import strings
+import collections
+import json
+
+words = strings.split("Chef makes scripting fun", " ")
+print collections.unique(words)
+print math.clamp(125, 0, 100)
+
+data = {"language": "Chef", "features": words}
+json.write("about.json", data)
+```
 
 ## Imports and project layout
 
