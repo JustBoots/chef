@@ -1,0 +1,7 @@
+# Description: Creates a directory and missing parent directories.
+# Version: 1.0
+# Usage: mkdir <directory>
+
+def mkdir(path)
+    file_mkdir(path)
+endef
