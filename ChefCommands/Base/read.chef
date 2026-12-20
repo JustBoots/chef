@@ -1,0 +1,8 @@
+# Description: Prints the contents of a UTF-8 text file.
+# Version: 1.0
+# Usage: read <file>
+# Aliases: less
+
+def read(path)
+    file_read(path)
+endef
