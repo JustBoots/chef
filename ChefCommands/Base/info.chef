@@ -1,0 +1,8 @@
+# Description: Displays file metadata, timestamps and access permissions.
+# Version: 1.0
+# Usage: info <path>
+# Aliases: stat
+
+def info(path)
+    file_info(path)
+endef
