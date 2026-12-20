@@ -1,0 +1,7 @@
+# Description: Replaces every occurrence of text in a file.
+# Version: 1.0
+# Usage: replace <file> <old_text> <new_text>
+
+def replace(path, old_text, new_text)
+    file_replace(path, old_text, new_text)
+endef
