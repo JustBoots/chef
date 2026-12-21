@@ -748,20 +748,15 @@ class CommandManager:
             "pwsh.exe",
         )
 
+        if os.name == "nt" and name.lower() in interactive_shells and not arguments:
+            raise CommandError(
+                "Interactive command prompts cannot be opened as separate windows in Chef Terminal. "
+                "Run a command non-interactively instead, for example: "
+                "`cmd /c dir` or `powershell -Command Get-ChildItem`. "
+                "Their output will be captured in the embedded terminal."
+            )
+
         try:
-            if (
-                os.name == "nt"
-                and name.lower() in interactive_shells
-                and not arguments
-            ):
-                result = subprocess.run(
-                    [executable],
-                    cwd=interpreter.current_directory,
-                    shell=False,
-                )
-
-                return result.returncode
-
             result = subprocess.run(
                 [executable, *arguments],
                 cwd=interpreter.current_directory,
